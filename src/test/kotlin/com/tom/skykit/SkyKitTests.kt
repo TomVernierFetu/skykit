@@ -154,4 +154,47 @@ class SkyKitTests {
         assertTrue(Files.exists(dir.resolve("tracked_recipes.json.corrupt.bak")))
         w.shutdown()
     }
+
+    @Test
+    fun `evaluateProgressNotifications alerts once on transition to farmed and full craft readiness`() {
+        val rootDir = Files.createTempDirectory("skykit-notif-test")
+        val itemsDir = rootDir.resolve("items")
+        Files.createDirectories(itemsDir)
+        Files.writeString(
+            itemsDir.resolve("TEST_ITEM.json"),
+            """{"internalname":"TEST_ITEM","displayname":"§6Test Craft","itemid":"minecraft:paper","recipe":{"A1":"COAL:10","A2":"DIAMOND:5"}}"""
+        )
+
+        val ioDir = Files.createTempDirectory("skykit-notif-io")
+        val writer = AsyncStateWriter(ioDir)
+        val chat = ChatTracker(writer)
+        val collector = StateCollector(writer, chat)
+        val chests = IslandChestTracker(writer, collector)
+        val storages = StorageTracker(writer)
+        val tracker = RecipeTracker(writer, collector, chests, storages)
+        tracker.loadFromDirectory(itemsDir)
+        val recipe = tracker.recipeFor("TEST_ITEM")!!
+
+        fun planWith(coal: Int, diamond: Int): CraftPlan {
+            val cat = listOf(
+                UnifiedStorageItem("COAL", "COAL", "Coal", "", coal, emptyList(), emptyList(), emptyList()),
+                UnifiedStorageItem("DIAMOND", "DIAMOND", "Diamond", "", diamond, emptyList(), emptyList(), emptyList())
+            )
+            return tracker.buildCraftPlan(recipe, 1, cat)
+        }
+
+        // Initialisation silencieuse meme si Coal est deja pret au depart
+        val initAlerts = tracker.evaluateProgressNotifications(planWith(10, 2))
+        assertTrue(initAlerts.isEmpty())
+
+        // Coal deja pret ne doit pas re-notifier, Diamond passe de 2/5 -> 5/5 donc notification materiau + craft pret!
+        val doneAlerts = tracker.evaluateProgressNotifications(planWith(10, 5))
+        assertEquals(2, doneAlerts.size)
+        assertTrue(doneAlerts[0].contains("Diamond"))
+        assertTrue(doneAlerts[1].contains("Craft ready"))
+
+        // Tick suivant sans changement: 0 spam
+        assertTrue(tracker.evaluateProgressNotifications(planWith(10, 5)).isEmpty())
+        writer.shutdown()
+    }
 }

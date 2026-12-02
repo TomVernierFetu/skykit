@@ -9,6 +9,7 @@ import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.DeltaTracker
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -114,6 +115,15 @@ class RecipeTracker(
     private var cachedHudPlan: CraftPlan? = null
     private var cachedHudGeneration = -1
     private var lastHudRefreshMs = 0L
+
+    private var monitoredPinKey = ""
+    private val monitoredMaterialReady = HashMap<String, Boolean>()
+    private var monitoredRecipeReady = false
+    private var progressTickCounter = 0
+
+    // Bounds courants du HUD dans l'inventaire pour permettre le glisser-deposer direct
+    var lastContainerHudBounds: IntArray? = null
+        private set
 
     fun loadPinned() {
         val loaded = writer.loadTrackedRecipes()
@@ -383,6 +393,9 @@ class RecipeTracker(
             true
         }
         cachedHudPlan = null
+        monitoredPinKey = ""
+        monitoredMaterialReady.clear()
+        monitoredRecipeReady = false
         writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         return pinnedNow
     }
@@ -393,6 +406,9 @@ class RecipeTracker(
         if (idx >= 0) {
             pinnedRecipes[idx] = PinnedRecipeEntry(upper, amount.coerceIn(1, 999))
             cachedHudPlan = null
+            monitoredPinKey = ""
+            monitoredMaterialReady.clear()
+            monitoredRecipeReady = false
             writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         }
     }
@@ -577,14 +593,21 @@ class RecipeTracker(
     }
 
     fun resolveHudPosition(mc: Minecraft, boxW: Int, boxH: Int): Pair<Int, Int> {
-        val maxX = maxOf(0, mc.window.guiScaledWidth - boxW)
-        val maxY = maxOf(0, mc.window.guiScaledHeight - boxH)
+        val screenW = mc.window.guiScaledWidth
+        val screenH = mc.window.guiScaledHeight
+        val maxX = maxOf(0, screenW - boxW)
+        val maxY = maxOf(0, screenH - boxH)
         val cfgX = SkyKitConfig.data.recipeHudX
         val cfgY = SkyKitConfig.data.recipeHudY
-        // Par defaut en haut a gauche (8, 8) pour ne pas recouvrir le scoreboard Hypixel a droite
-        val x = if (cfgX < 0) 8 else cfgX.coerceIn(0, maxX)
-        val y = cfgY.coerceIn(0, maxY)
-        return x to y
+        if (cfgX < 0) {
+            // Dock automatique a gauche de l'inventaire vanilla (176x166)
+            val invLeft = (screenW - 176) / 2
+            val invTop = (screenH - 166) / 2
+            val autoX = maxOf(6, invLeft - boxW - 8)
+            val autoY = maxOf(8, invTop)
+            return autoX.coerceIn(0, maxX) to autoY.coerceIn(0, maxY)
+        }
+        return cfgX.coerceIn(0, maxX) to cfgY.coerceIn(0, maxY)
     }
 
     fun drawHudBox(gui: GuiGraphicsExtractor, mc: Minecraft, lines: List<String>, x: Int, y: Int, boxW: Int, boxH: Int) {
@@ -598,13 +621,57 @@ class RecipeTracker(
         }
     }
 
-    private fun renderHud(gui: GuiGraphicsExtractor, @Suppress("UNUSED_PARAMETER") delta: DeltaTracker) {
-        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.showRecipeHud) return
-        val pin = pinnedRecipes.firstOrNull() ?: return
-        val mc = Minecraft.getInstance()
-        if (mc.gui.screen() != null || !collector.isOnSkyblock(mc)) return
-        val recipe = recipeFor(pin.skyblockId) ?: return
+    // Retourne la liste des messages chat a envoyer lorsqu'un materiau ou tout le craft devient pret
+    internal fun evaluateProgressNotifications(plan: CraftPlan): List<String> {
+        val pinKey = "${plan.recipe.skyblockId}:${plan.targetAmount}"
+        if (monitoredPinKey != pinKey) {
+            monitoredPinKey = pinKey
+            monitoredMaterialReady.clear()
+            for (raw in plan.rawMaterials) {
+                monitoredMaterialReady[raw.skyblockId] = (raw.missing == 0L)
+            }
+            monitoredRecipeReady = plan.allReady
+            return emptyList()
+        }
 
+        val alerts = ArrayList<String>()
+        for (raw in plan.rawMaterials) {
+            val isReady = raw.missing == 0L
+            val wasReady = monitoredMaterialReady[raw.skyblockId] ?: false
+            if (!wasReady && isReady) {
+                alerts.add("§b[SkyKit]§a ✓ Material farmed: §f${raw.displayName} §7(§a${raw.totalNeeded}/${raw.totalNeeded}§7)")
+            }
+            monitoredMaterialReady[raw.skyblockId] = isReady
+        }
+        if (!monitoredRecipeReady && plan.allReady) {
+            alerts.add("§b[SkyKit]§a ★ Craft ready! §fAll materials for §6${plan.recipe.displayName} §fare ready!")
+        }
+        monitoredRecipeReady = plan.allReady
+        return alerts
+    }
+
+    fun tickProgress(mc: Minecraft) {
+        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.notifyRecipeMaterials) return
+        val pin = pinnedRecipes.firstOrNull() ?: return
+        if (!collector.isOnSkyblock(mc)) return
+        progressTickCounter++
+        if (progressTickCounter < 20) return
+        progressTickCounter = 0
+
+        val recipe = recipeFor(pin.skyblockId) ?: return
+        val catalog = storages.buildUnifiedCatalog(mc, islandChests)
+        val plan = buildCraftPlan(recipe, pin.amount, catalog)
+        cachedHudPlan = plan
+        cachedHudGeneration = repoGeneration
+        lastHudRefreshMs = System.currentTimeMillis()
+
+        val alerts = evaluateProgressNotifications(plan)
+        for (msg in alerts) {
+            mc.gui.hud.chat.addClientSystemMessage(Component.literal(msg))
+        }
+    }
+
+    private fun refreshCachedPlanIfNeeded(mc: Minecraft, pin: PinnedRecipeEntry, recipe: SkyblockRecipe): CraftPlan? {
         val now = System.currentTimeMillis()
         val curPlan = cachedHudPlan
         val gen = repoGeneration
@@ -616,8 +683,43 @@ class RecipeTracker(
             cachedHudGeneration = gen
             lastHudRefreshMs = now
         }
+        return cachedHudPlan
+    }
 
-        val plan = cachedHudPlan ?: return
+    fun renderContainerHud(gui: GuiGraphicsExtractor, mc: Minecraft) {
+        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.showRecipeHud) {
+            lastContainerHudBounds = null
+            return
+        }
+        val pin = pinnedRecipes.firstOrNull() ?: run {
+            lastContainerHudBounds = null
+            return
+        }
+        if (!collector.isOnSkyblock(mc)) {
+            lastContainerHudBounds = null
+            return
+        }
+        val recipe = recipeFor(pin.skyblockId) ?: run {
+            lastContainerHudBounds = null
+            return
+        }
+        val plan = refreshCachedPlanIfNeeded(mc, pin, recipe) ?: return
+        val lines = formatHudLines(recipe, pin.amount, plan)
+        val (boxW, boxH) = measureHudBox(mc, lines)
+        val (x, y) = resolveHudPosition(mc, boxW, boxH)
+        lastContainerHudBounds = intArrayOf(x, y, boxW, boxH)
+        drawHudBox(gui, mc, lines, x, y, boxW, boxH)
+    }
+
+    private fun renderHud(gui: GuiGraphicsExtractor, @Suppress("UNUSED_PARAMETER") delta: DeltaTracker) {
+        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.showRecipeHud) return
+        if (SkyKitConfig.data.recipeHudInInventoryOnly) return
+        val pin = pinnedRecipes.firstOrNull() ?: return
+        val mc = Minecraft.getInstance()
+        if (mc.gui.screen() != null || !collector.isOnSkyblock(mc)) return
+        val recipe = recipeFor(pin.skyblockId) ?: return
+
+        val plan = refreshCachedPlanIfNeeded(mc, pin, recipe) ?: return
         val lines = formatHudLines(recipe, pin.amount, plan)
         val (boxW, boxH) = measureHudBox(mc, lines)
         val (x, y) = resolveHudPosition(mc, boxW, boxH)

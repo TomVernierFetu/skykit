@@ -19,6 +19,8 @@ data class SkyKitConfigData(
     var trackStorages: Boolean = true,
     var highlightFoundChests: Boolean = true,
     var showRecipeHud: Boolean = true,
+    var recipeHudInInventoryOnly: Boolean = true,
+    var notifyRecipeMaterials: Boolean = true,
     var recipeHudX: Int = -1,
     var recipeHudY: Int = 8,
     // Module QoL
@@ -101,6 +103,8 @@ object SkyKitConfig {
             trackStorages = loaded.trackStorages,
             highlightFoundChests = loaded.highlightFoundChests,
             showRecipeHud = loaded.showRecipeHud,
+            recipeHudInInventoryOnly = loaded.recipeHudInInventoryOnly,
+            notifyRecipeMaterials = loaded.notifyRecipeMaterials,
             recipeHudX = loaded.recipeHudX.coerceIn(-1, 4096),
             recipeHudY = loaded.recipeHudY.coerceIn(0, 4096),
             qolEnabled = loaded.qolEnabled,
@@ -151,6 +155,8 @@ object SkyKitConfig {
         data.trackStorages = true
         data.highlightFoundChests = true
         data.showRecipeHud = true
+        data.recipeHudInInventoryOnly = true
+        data.notifyRecipeMaterials = true
         data.recipeHudX = -1
         data.recipeHudY = 8
         save()

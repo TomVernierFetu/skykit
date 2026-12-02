@@ -246,7 +246,15 @@ class RecipesScreen(
         )
 
         hudBtn = Button.builder(Component.literal(hudBtnText())) {
-            SkyKitConfig.data.showRecipeHud = !SkyKitConfig.data.showRecipeHud
+            val d = SkyKitConfig.data
+            if (!d.showRecipeHud) {
+                d.showRecipeHud = true
+                d.recipeHudInInventoryOnly = true
+            } else if (d.recipeHudInInventoryOnly) {
+                d.recipeHudInInventoryOnly = false
+            } else {
+                d.showRecipeHud = false
+            }
             SkyKitConfig.save()
             hudBtn?.message = Component.literal(hudBtnText())
         }.bounds(bx + 162, by, 84, 20).build()
@@ -259,8 +267,11 @@ class RecipesScreen(
         )
     }
 
-    private fun hudBtnText(): String =
-        if (SkyKitConfig.data.showRecipeHud) "HUD: §aON" else "HUD: §cOFF"
+    private fun hudBtnText(): String = when {
+        !SkyKitConfig.data.showRecipeHud -> "HUD: §cOFF"
+        SkyKitConfig.data.recipeHudInInventoryOnly -> "HUD: §aInv"
+        else -> "HUD: §bAll"
+    }
 
     private fun formatNum(n: Long): String = numFormat.format(n)
 

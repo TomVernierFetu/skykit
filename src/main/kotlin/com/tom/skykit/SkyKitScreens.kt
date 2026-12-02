@@ -203,9 +203,25 @@ object SkyKitScreens {
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
                                     title = "Pinned Recipe HUD",
-                                    description = "Display your pinned craft recipe and live missing materials while playing.",
+                                    description = "Display your pinned craft recipe and live missing materials.",
                                     getter = { cfg.showRecipeHud },
                                     setter = { cfg.showRecipeHud = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "HUD Only in Inventory",
+                                    description = "Show the Recipe HUD on the left of your Inventory/Chests only (no screen clutter while farming).",
+                                    getter = { cfg.recipeHudInInventoryOnly },
+                                    setter = { cfg.recipeHudInInventoryOnly = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Material Farmed Chat Alert",
+                                    description = "Send a chat notification as soon as you finish farming a required material.",
+                                    getter = { cfg.notifyRecipeMaterials },
+                                    setter = { cfg.notifyRecipeMaterials = it }
                                 )
                             )
                         )

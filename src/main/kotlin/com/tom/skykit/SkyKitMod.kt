@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.KeyMapping
@@ -23,6 +24,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.network.chat.Component
 import net.minecraft.world.InteractionResult
+import kotlin.math.roundToInt
 
 object SkyKitMod : ClientModInitializer {
     private enum class PendingScreen { NONE, PHONE, CONFIG, QOL_CONFIG, ANIM_CONFIG, STORAGE, RECIPES, HUD_EDIT }
@@ -118,6 +120,7 @@ object SkyKitMod : ClientModInitializer {
             collector.onTick(mc)
             islandChests.onTick(mc)
             storages.onTick(mc)
+            recipes.tickProgress(mc)
             CrystalHollowsChestHelper.onClientTick(mc)
         }
 
@@ -138,6 +141,42 @@ object SkyKitMod : ClientModInitializer {
                 collector.onContainerOpen(screen.title.string)
                 islandChests.onContainerScreenOpen(mc, screen)
                 storages.onContainerScreenOpen(mc, screen)
+
+                // Affiche et permet de glisser-deposer le HUD de recette epinglee dans l'inventaire/coffres
+                var draggingHud = false
+                var dragOffX = 0
+                var dragOffY = 0
+                ScreenEvents.afterExtract(screen).register { _, gui, _, _, _ ->
+                    recipes.renderContainerHud(gui, mc)
+                }
+                ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
+                    val b = recipes.lastContainerHudBounds ?: return@register true
+                    val mx = event.x().roundToInt()
+                    val my = event.y().roundToInt()
+                    if (mx in b[0] until (b[0] + b[2]) && my in b[1] until (b[1] + b[3])) {
+                        draggingHud = true
+                        dragOffX = mx - b[0]
+                        dragOffY = my - b[1]
+                        false
+                    } else {
+                        true
+                    }
+                }
+                ScreenMouseEvents.allowMouseDrag(screen).register { _, event, _, _ ->
+                    if (!draggingHud) return@register true
+                    val b = recipes.lastContainerHudBounds ?: return@register true
+                    val maxX = maxOf(0, mc.window.guiScaledWidth - b[2])
+                    val maxY = maxOf(0, mc.window.guiScaledHeight - b[3])
+                    SkyKitConfig.data.recipeHudX = (event.x().roundToInt() - dragOffX).coerceIn(0, maxX)
+                    SkyKitConfig.data.recipeHudY = (event.y().roundToInt() - dragOffY).coerceIn(0, maxY)
+                    false
+                }
+                ScreenMouseEvents.allowMouseRelease(screen).register { _, _ ->
+                    if (!draggingHud) return@register true
+                    draggingHud = false
+                    SkyKitConfig.save()
+                    false
+                }
             }
         }
 

@@ -25,22 +25,32 @@ class HudEditScreen(
 
     override fun init() {
         addRenderableWidget(
-            Button.builder(Component.literal("Reset Top-Left")) {
+            Button.builder(Component.literal("Reset Inventory Left")) {
                 SkyKitConfig.data.recipeHudX = -1
                 SkyKitConfig.data.recipeHudY = 8
                 SkyKitConfig.save()
-            }.bounds(width / 2 - 114, height - 30, 108, 20).build()
+            }.bounds(width / 2 - 122, height - 30, 126, 20).build()
         )
         addRenderableWidget(
             Button.builder(CommonComponents.GUI_DONE) { onClose() }
-                .bounds(width / 2 + 6, height - 30, 108, 20)
+                .bounds(width / 2 + 8, height - 30, 108, 20)
                 .build()
         )
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         graphics.fill(0, 0, width, height, 0x55080A10)
-        graphics.centeredText(font, "§bDrag the Recipe HUD box to place it anywhere on screen", width / 2, height - 48, 0xFFFFFFFF.toInt())
+
+        // Repere visuel de la fenetre inventaire vanilla (176x166) pour placer le HUD proprement a gauche
+        val invW = 176
+        val invH = 166
+        val invX = (width - invW) / 2
+        val invY = (height - invH) / 2
+        graphics.fill(invX, invY, invX + invW, invY + invH, 0x26FFFFFF)
+        graphics.outline(invX, invY, invW, invH, 0x668899B8)
+        graphics.centeredText(font, "§7Inventory (Preview)", width / 2, invY + invH / 2 - 4, 0x88CCCCCC.toInt())
+
+        graphics.centeredText(font, "§bDrag the Recipe HUD box anywhere (or click Reset Inventory Left)", width / 2, height - 48, 0xFFFFFFFF.toInt())
 
         val lines = recipes.buildHudPreviewLines(minecraft)
         val (boxW, boxH) = recipes.measureHudBox(minecraft, lines)
