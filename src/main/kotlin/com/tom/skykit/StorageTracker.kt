@@ -1,0 +1,547 @@
+package com.tom.skykit
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
+import net.minecraft.world.entity.EquipmentSlot
+import net.minecraft.world.item.ItemStack
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+enum class StorageCategory(
+    val shortLabel: String,
+    val badgeColor: String,
+    val filterGroup: StorageFilterGroup
+) {
+    ISLAND("Island", "§b", StorageFilterGroup.ISLAND),
+    INVENTORY("Inventory", "§f", StorageFilterGroup.INVENTORY),
+    ENDER_CHEST("Ender Chest", "§d", StorageFilterGroup.PLAYER_STORAGE),
+    BACKPACK("Backpack", "§6", StorageFilterGroup.PLAYER_STORAGE),
+    PERSONAL_VAULT("Personal Vault", "§e", StorageFilterGroup.PLAYER_STORAGE),
+    SACKS("Sacks", "§a", StorageFilterGroup.SACKS),
+    BAGS("Forge & Bags", "§3", StorageFilterGroup.BAGS)
+}
+
+enum class StorageFilterGroup(val label: String) {
+    ALL("All"),
+    ISLAND("Island"),
+    PLAYER_STORAGE("EC/BP/Vault"),
+    SACKS("Sacks"),
+    INVENTORY("Inventory"),
+    BAGS("Forge & Bags")
+}
+
+data class CapturedStorageContainer(
+    val key: String,
+    val category: StorageCategory,
+    val label: String,
+    val title: String,
+    val updatedAtMs: Long,
+    val items: List<ItemSummary>
+)
+
+data class PlayerStoragesSnapshot(
+    val schemaVersion: Int = 1,
+    val updatedAtMs: Long = 0L,
+    val playerName: String = "",
+    val storages: Map<String, CapturedStorageContainer> = emptyMap()
+)
+
+data class StorageSourceRef(
+    val category: StorageCategory,
+    val sourceLabel: String,
+    val detailText: String,
+    val count: Int,
+    val chestKey: String? = null
+)
+
+data class UnifiedStorageItem(
+    val groupKey: String,
+    val skyblockId: String,
+    val name: String,
+    val mcItemId: String,
+    val totalCount: Int,
+    val sampleLore: List<String>,
+    val sources: List<StorageSourceRef>,
+    val islandChestKeys: List<String>
+) {
+    fun countForFilter(filter: StorageFilterGroup): Int =
+        if (filter == StorageFilterGroup.ALL) totalCount
+        else sources.filter { it.category.filterGroup == filter }.sumOf { it.count }
+
+    fun matchesFilter(filter: StorageFilterGroup): Boolean =
+        filter == StorageFilterGroup.ALL || sources.any { it.category.filterGroup == filter }
+}
+
+class StorageTracker(private val writer: AsyncStateWriter) {
+
+    private data class ActiveStorageSession(
+        val screen: AbstractContainerScreen<*>,
+        val key: String,
+        val category: StorageCategory,
+        val label: String,
+        val title: String,
+        var ticksOpen: Int = 0,
+        var lastHash: Int = 0,
+        var capturedOnce: Boolean = false
+    )
+
+    private data class SackEntry(
+        val skyblockId: String,
+        val amount: Int
+    )
+
+    private val sbApiDir: Path by lazy { FabricLoader.getInstance().configDir.resolve("skyblockapi") }
+    private val capturedStorages = LinkedHashMap<String, CapturedStorageContainer>()
+    private var activeSession: ActiveStorageSession? = null
+
+    private var sacksCache: List<SackEntry> = emptyList()
+    private var lastSacksMtime: Long = -1L
+    private var lastPlayerStorageMtime: Long = -1L
+
+    private val ecPageRegex = Regex("""ender chest \((\d+)/\d+\)""", RegexOption.IGNORE_CASE)
+    private val bpSlotRegex = Regex("""backpack.*#(\d+)""", RegexOption.IGNORE_CASE)
+    private val pageNumRegex = Regex("""\((\d+)/\d+\)""")
+
+    fun loadExisting() {
+        writer.loadStorages()?.let { loaded ->
+            capturedStorages.clear()
+            capturedStorages.putAll(loaded.storages)
+        }
+        syncSkyblockApiIfNeeded(force = true)
+    }
+
+    fun onContainerScreenOpen(mc: Minecraft, screen: AbstractContainerScreen<*>) {
+        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.trackStorages) return
+        val cleanTitle = TextUtils.clean(screen.title.string)
+        val matched = classifyMenuTitle(cleanTitle) ?: return
+
+        val session = ActiveStorageSession(
+            screen = screen,
+            key = matched.first,
+            category = matched.second,
+            label = matched.third,
+            title = cleanTitle
+        )
+        activeSession = session
+
+        ScreenEvents.remove(screen).register {
+            if (activeSession?.screen === screen) {
+                captureActiveSession(mc, session, allowEmpty = true)
+                activeSession = null
+            }
+        }
+    }
+
+    fun onTick(mc: Minecraft) {
+        val session = activeSession ?: return
+        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.trackStorages) {
+            activeSession = null
+            return
+        }
+        if (mc.gui.screen() !== session.screen) {
+            captureActiveSession(mc, session, allowEmpty = true)
+            activeSession = null
+            return
+        }
+        session.ticksOpen++
+        if (session.ticksOpen >= 4 && session.ticksOpen % 4 == 0) {
+            captureActiveSession(mc, session, allowEmpty = session.ticksOpen >= 8)
+        }
+    }
+
+    fun iconStackFor(item: UnifiedStorageItem): ItemStack =
+        TextUtils.IconCache.resolve(item.groupKey, item.skyblockId, item.name, item.mcItemId)
+
+    fun buildUnifiedCatalog(mc: Minecraft, islandChests: IslandChestTracker): List<UnifiedStorageItem> {
+        syncSkyblockApiIfNeeded(force = false)
+
+        val knownNames = HashMap<String, String>()
+        val knownIcons = HashMap<String, String>()
+        val knownLores = HashMap<String, List<String>>()
+        val knownSbIds = HashMap<String, String>()
+
+        val perItemSources = LinkedHashMap<String, MutableList<StorageSourceRef>>()
+
+        fun registerItemMeta(groupKey: String, sbId: String, name: String, mcItemId: String, lore: List<String>) {
+            if (sbId.isNotEmpty()) knownSbIds.putIfAbsent(groupKey, sbId)
+            if (name.isNotEmpty() && !name.equals(sbId, ignoreCase = true)) {
+                knownNames.putIfAbsent(groupKey, name)
+            }
+            if (mcItemId.isNotEmpty()) knownIcons.putIfAbsent(groupKey, mcItemId)
+            if (lore.isNotEmpty()) knownLores.putIfAbsent(groupKey, lore)
+        }
+
+        fun addSource(groupKey: String, ref: StorageSourceRef) {
+            perItemSources.getOrPut(groupKey) { ArrayList() }.add(ref)
+        }
+
+        // 1. Coffres sur l'ile privee
+        val islandSnap = islandChests.summary()
+        for (chest in islandSnap.chests.values) {
+            val grouped = islandChests.groupItemsInChest(chest)
+            val chestLabel = if (chest.chestType.startsWith("double")) "Double Chest" else chest.title
+            for (it in grouped) {
+                registerItemMeta(it.groupKey, it.skyblockId, it.name, it.mcItemId, it.sampleLore)
+                addSource(
+                    it.groupKey,
+                    StorageSourceRef(
+                        category = StorageCategory.ISLAND,
+                        sourceLabel = "Island [${chest.x}, ${chest.y}, ${chest.z}]",
+                        detailText = chestLabel,
+                        count = it.totalCount,
+                        chestKey = chest.key
+                    )
+                )
+            }
+        }
+
+        // 2. Inventaire du joueur et equipement
+        mc.player?.let { player ->
+            val invGrouped = LinkedHashMap<String, MutableList<ItemSummary>>()
+            val invFirstSlot = LinkedHashMap<String, Int>()
+            for (slot in 0 until minOf(player.inventory.containerSize, 36)) {
+                val stack = player.inventory.getItem(slot)
+                val sum = TextUtils.summarizeStack(slot, stack, maxLoreLines = 10) ?: continue
+                if (TextUtils.isHypixelGuiFiller(slot, stack, sum.name, sum.skyblockId)) continue
+                if (sum.skyblockId == "SKYBLOCK_MENU") continue
+                val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
+                TextUtils.IconCache.record(gKey, stack, writer)
+                registerItemMeta(gKey, sum.skyblockId, dispName, sum.mcItemId, sum.lore)
+                invGrouped.getOrPut(gKey) { ArrayList() }.add(sum)
+                invFirstSlot.putIfAbsent(gKey, slot)
+            }
+            for ((gKey, list) in invGrouped) {
+                val firstSlot = invFirstSlot[gKey] ?: 0
+                val detail = if (firstSlot in 0..8) "Hotbar #${firstSlot + 1}" else "Slot $firstSlot"
+                addSource(
+                    gKey,
+                    StorageSourceRef(
+                        category = StorageCategory.INVENTORY,
+                        sourceLabel = "Inventory ($detail)",
+                        detailText = if (list.size > 1) "${list.size} slots" else detail,
+                        count = list.sumOf { it.count }
+                    )
+                )
+            }
+
+            val equipSlots = listOf(
+                EquipmentSlot.HEAD to "Helmet",
+                EquipmentSlot.CHEST to "Chestplate",
+                EquipmentSlot.LEGS to "Leggings",
+                EquipmentSlot.FEET to "Boots"
+            )
+            for ((eqSlot, eqName) in equipSlots) {
+                val stack = player.getItemBySlot(eqSlot)
+                val sum = TextUtils.summarizeStack(0, stack, maxLoreLines = 10) ?: continue
+                val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
+                TextUtils.IconCache.record(gKey, stack, writer)
+                registerItemMeta(gKey, sum.skyblockId, dispName, sum.mcItemId, sum.lore)
+                addSource(
+                    gKey,
+                    StorageSourceRef(
+                        category = StorageCategory.INVENTORY,
+                        sourceLabel = "Equipped ($eqName)",
+                        detailText = eqName,
+                        count = sum.count
+                    )
+                )
+            }
+        }
+
+        // 3. Stockages captures
+        val hasLiveApiSacks = sacksCache.isNotEmpty()
+        for (container in capturedStorages.values) {
+            if (hasLiveApiSacks && container.category == StorageCategory.SACKS) continue
+            val perContainer = LinkedHashMap<String, MutableList<ItemSummary>>()
+            for (item in container.items) {
+                val (gKey, dispName) = TextUtils.classifyItemGroup(item.skyblockId, item.name, item.lore)
+                registerItemMeta(gKey, item.skyblockId, dispName, item.mcItemId, item.lore)
+                perContainer.getOrPut(gKey) { ArrayList() }.add(item)
+            }
+            for ((gKey, list) in perContainer) {
+                addSource(
+                    gKey,
+                    StorageSourceRef(
+                        category = container.category,
+                        sourceLabel = container.label,
+                        detailText = container.title,
+                        count = list.sumOf { it.count }
+                    )
+                )
+            }
+        }
+
+        // 4. Sacks en direct
+        for (sack in sacksCache) {
+            if (sack.amount <= 0) continue
+            val gKey = sack.skyblockId
+            val fallbackName = knownNames[gKey] ?: TextUtils.prettifySkyblockId(sack.skyblockId)
+            registerItemMeta(gKey, sack.skyblockId, fallbackName, "", emptyList())
+            addSource(
+                gKey,
+                StorageSourceRef(
+                    category = StorageCategory.SACKS,
+                    sourceLabel = "Sacks",
+                    detailText = "SkyBlock Sacks (live)",
+                    count = sack.amount
+                )
+            )
+        }
+
+        return perItemSources.map { (gKey, refs) ->
+            val sortedRefs = refs.sortedByDescending { it.count }
+            val chestKeys = sortedRefs.mapNotNull { it.chestKey }.distinct()
+            val sbId = knownSbIds[gKey] ?: ""
+            val name = knownNames[gKey] ?: if (sbId.isNotEmpty()) TextUtils.prettifySkyblockId(sbId) else gKey
+            UnifiedStorageItem(
+                groupKey = gKey,
+                skyblockId = sbId,
+                name = name,
+                mcItemId = knownIcons[gKey] ?: "",
+                totalCount = sortedRefs.sumOf { it.count },
+                sampleLore = knownLores[gKey] ?: emptyList(),
+                sources = sortedRefs,
+                islandChestKeys = chestKeys
+            )
+        }.sortedWith(compareByDescending<UnifiedStorageItem> { it.totalCount }.thenBy { it.name.lowercase() })
+    }
+
+    fun statsSummary(): Triple<Int, Int, Int> {
+        val storagesCount = capturedStorages.size
+        val sacksCount = sacksCache.count { it.amount > 0 }
+        val totalItemsInStorages = capturedStorages.values.sumOf { c -> c.items.sumOf { it.count } } +
+            sacksCache.sumOf { it.amount }
+        return Triple(storagesCount, sacksCount, totalItemsInStorages)
+    }
+
+    private fun classifyMenuTitle(cleanTitle: String): Triple<String, StorageCategory, String>? {
+        val lower = cleanTitle.lowercase()
+        ecPageRegex.find(lower)?.let { m ->
+            val page = m.groupValues[1]
+            return Triple("ec_$page", StorageCategory.ENDER_CHEST, "EC $page")
+        }
+        bpSlotRegex.find(lower)?.let { m ->
+            val slot = m.groupValues[1]
+            return Triple("bp_$slot", StorageCategory.BACKPACK, "BP #$slot")
+        }
+        if (lower.startsWith("personal vault")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1)
+            val key = if (page != null) "personal_vault_$page" else "personal_vault"
+            val label = if (page != null) "Vault $page" else "Personal Vault"
+            return Triple(key, StorageCategory.PERSONAL_VAULT, label)
+        }
+        if (lower.startsWith("wardrobe")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1) ?: "1"
+            return Triple("wardrobe_$page", StorageCategory.BAGS, "Wardrobe $page")
+        }
+        if (lower == "the forge") {
+            return Triple("the_forge", StorageCategory.BAGS, "The Forge")
+        }
+        if (lower.startsWith("accessory bag")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1) ?: "1"
+            return Triple("accessory_bag_$page", StorageCategory.BAGS, "Accessory Bag $page")
+        }
+        if (lower.startsWith("potion bag")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1) ?: "1"
+            return Triple("potion_bag_$page", StorageCategory.BAGS, "Potion Bag")
+        }
+        if (lower.startsWith("fishing bag")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1) ?: "1"
+            return Triple("fishing_bag_$page", StorageCategory.BAGS, "Fishing Bag")
+        }
+        if (lower.startsWith("quiver")) {
+            val page = pageNumRegex.find(lower)?.groupValues?.get(1) ?: "1"
+            return Triple("quiver_$page", StorageCategory.BAGS, "Quiver")
+        }
+        if (lower.endsWith(" sack") && lower != "sacks") {
+            val slug = lower.replace(Regex("[^a-z0-9]+"), "_").trim('_')
+            return Triple("sack_$slug", StorageCategory.SACKS, cleanTitle)
+        }
+        return null
+    }
+
+    private fun captureActiveSession(mc: Minecraft, session: ActiveStorageSession, allowEmpty: Boolean) {
+        val slots = session.screen.menu.slots
+        val containerSlots = maxOf(0, slots.size - 36)
+        if (containerSlots == 0) return
+
+        val items = ArrayList<ItemSummary>()
+        for (i in 0 until containerSlots) {
+            val stack = slots[i].item
+            if (stack.isEmpty) continue
+            val cleanName = TextUtils.clean(stack.hoverName.string)
+            val sbId = TextUtils.skyblockId(stack)
+            if (TextUtils.isHypixelGuiFiller(i, stack, cleanName, sbId)) continue
+            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
+            val (gKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
+            TextUtils.IconCache.record(gKey, stack, writer)
+            items.add(summary)
+        }
+
+        if (items.isEmpty() && !allowEmpty) return
+
+        val hash = items.hashCode()
+        if (session.capturedOnce && hash == session.lastHash) return
+        session.lastHash = hash
+        session.capturedOnce = true
+
+        capturedStorages[session.key] = CapturedStorageContainer(
+            key = session.key,
+            category = session.category,
+            label = session.label,
+            title = session.title,
+            updatedAtMs = System.currentTimeMillis(),
+            items = items
+        )
+        val snap = PlayerStoragesSnapshot(
+            updatedAtMs = System.currentTimeMillis(),
+            playerName = mc.player?.gameProfile?.name ?: "",
+            storages = LinkedHashMap(capturedStorages)
+        )
+        writer.submitStorages(snap)
+    }
+
+    private fun syncSkyblockApiIfNeeded(force: Boolean) {
+        val sacksPath = sbApiDir.resolve("sacks.json")
+        if (Files.exists(sacksPath)) {
+            val mtime = runCatching { Files.getLastModifiedTime(sacksPath).toMillis() }.getOrDefault(0L)
+            if (force || mtime != lastSacksMtime) {
+                lastSacksMtime = mtime
+                loadSkyblockApiSacks(sacksPath)
+            }
+        }
+
+        val storagePath = sbApiDir.resolve("player_storage.json")
+        if (Files.exists(storagePath)) {
+            val mtime = runCatching { Files.getLastModifiedTime(storagePath).toMillis() }.getOrDefault(0L)
+            if (force || mtime != lastPlayerStorageMtime) {
+                lastPlayerStorageMtime = mtime
+                importSkyblockApiStorages(storagePath)
+            }
+        }
+    }
+
+    private fun extractActiveProfileBlock(path: Path): JsonObject? = runCatching {
+        val raw = Files.readString(path, StandardCharsets.UTF_8)
+        val root = JsonParser.parseString(raw).asJsonObject
+        val data = root.getAsJsonObject("@skyblockapi:data") ?: return null
+        val uuidObj = data.entrySet().firstOrNull()?.value?.asJsonObject ?: return null
+        uuidObj.entrySet().firstOrNull()?.value?.asJsonObject
+    }.getOrNull()
+
+    private fun loadSkyblockApiSacks(path: Path) {
+        val prof = extractActiveProfileBlock(path) ?: return
+        val arr = prof.getAsJsonArray("items") ?: return
+        val list = ArrayList<SackEntry>(arr.size())
+        for (el in arr) {
+            val obj = el.asJsonObject
+            val id = obj.get("id")?.asString ?: continue
+            val amt = obj.get("amount")?.asInt ?: 0
+            if (amt > 0) list.add(SackEntry(id, amt))
+        }
+        sacksCache = list
+    }
+
+    private fun importSkyblockApiStorages(path: Path) {
+        val prof = extractActiveProfileBlock(path) ?: return
+        val normal = prof.getAsJsonObject("normal") ?: return
+
+        importStorageArray(normal.getAsJsonArray("enderchests"), StorageCategory.ENDER_CHEST, "ec_", "EC ")
+        importStorageArray(normal.getAsJsonArray("backpacks"), StorageCategory.BACKPACK, "bp_", "BP #")
+    }
+
+    private fun importStorageArray(
+        arr: JsonArray?,
+        category: StorageCategory,
+        keyPrefix: String,
+        labelPrefix: String
+    ) {
+        if (arr == null) return
+        for (el in arr) {
+            val pageObj = el.asJsonObject
+            val index = pageObj.get("index")?.asInt ?: continue
+            val num = index + 1
+            val key = "$keyPrefix$num"
+            val updated = pageObj.get("lastUpdate")?.asLong ?: 0L
+            val existing = capturedStorages[key]
+            val itemsArr = pageObj.getAsJsonArray("items") ?: continue
+            val skipOverwrite = existing != null && existing.updatedAtMs >= updated && updated > 0L
+
+            val parsed = ArrayList<ItemSummary>()
+            for ((slotIdx, itemEl) in itemsArr.withIndex()) {
+                val summary = parseAndCacheApiItem(slotIdx, itemEl) ?: continue
+                if (!skipOverwrite) parsed.add(summary)
+            }
+            if (skipOverwrite) continue
+
+            if (parsed.isNotEmpty() || existing == null) {
+                val title = if (category == StorageCategory.ENDER_CHEST) "Ender Chest ($num)" else "Backpack #$num"
+                capturedStorages[key] = CapturedStorageContainer(
+                    key = key,
+                    category = category,
+                    label = "$labelPrefix$num",
+                    title = title,
+                    updatedAtMs = if (updated > 0L) updated else System.currentTimeMillis(),
+                    items = parsed
+                )
+            }
+        }
+    }
+
+    private fun parseAndCacheApiItem(slotIdx: Int, itemEl: JsonElement?): ItemSummary? {
+        if (itemEl == null || itemEl.isJsonNull || !itemEl.isJsonObject) return null
+        val obj = itemEl.asJsonObject
+        val mcId = obj.get("id")?.asString ?: ""
+        val count = obj.get("count")?.asInt ?: 1
+        val comps = obj.getAsJsonObject("components")
+        val sbId = comps?.getAsJsonObject("minecraft:custom_data")?.get("id")?.asString ?: ""
+        val rawName = extractJsonComponentText(comps?.get("minecraft:custom_name"))
+        val cleanName = TextUtils.clean(rawName).ifEmpty {
+            if (sbId.isNotEmpty()) TextUtils.prettifySkyblockId(sbId) else TextUtils.prettifySkyblockId(mcId.substringAfter(':'))
+        }
+        if (cleanName.isBlank()) return null
+        val loreList = ArrayList<String>()
+        comps?.getAsJsonArray("minecraft:lore")?.let { lArr ->
+            for (i in 0 until minOf(lArr.size(), 10)) {
+                val line = TextUtils.clean(extractJsonComponentText(lArr[i]))
+                if (line.isNotEmpty()) loreList.add(line)
+            }
+        }
+        val summary = ItemSummary(
+            slot = slotIdx + 9,
+            name = cleanName,
+            skyblockId = sbId,
+            count = count,
+            lore = loreList,
+            mcItemId = mcId
+        )
+        val (gKey, _) = TextUtils.classifyItemGroup(sbId, cleanName, loreList)
+        TextUtils.IconCache.recordFromJson(gKey, obj, writer)
+        return summary
+    }
+
+    private fun extractJsonComponentText(el: JsonElement?): String {
+        if (el == null || el.isJsonNull) return ""
+        if (el.isJsonPrimitive) return el.asString
+        if (el.isJsonArray) {
+            return el.asJsonArray.joinToString("") { extractJsonComponentText(it) }
+        }
+        if (el.isJsonObject) {
+            val obj = el.asJsonObject
+            val sb = StringBuilder()
+            obj.get("text")?.let { if (it.isJsonPrimitive) sb.append(it.asString) }
+            obj.getAsJsonArray("extra")?.let { arr ->
+                for (child in arr) sb.append(extractJsonComponentText(child))
+            }
+            return sb.toString()
+        }
+        return ""
+    }
+}

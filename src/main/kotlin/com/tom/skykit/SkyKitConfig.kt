@@ -1,0 +1,184 @@
+package com.tom.skykit
+
+import com.google.gson.GsonBuilder
+import com.tom.sbcore.storage.VersionedJsonStore
+import net.fabricmc.loader.api.FabricLoader
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+data class SkyKitConfigData(
+    var schemaVersion: Int = 1,
+    // Modules Tracker & Storage
+    var trackerEnabled: Boolean = true,
+    var pollIntervalSeconds: Int = 2,
+    var trackInventory: Boolean = true,
+    var trackMenus: Boolean = true,
+    var trackChatEvents: Boolean = true,
+    var trackIslandChests: Boolean = true,
+    var trackStorages: Boolean = true,
+    var highlightFoundChests: Boolean = true,
+    var showRecipeHud: Boolean = true,
+    var recipeHudX: Int = -1,
+    var recipeHudY: Int = 8,
+    // Module QoL
+    var qolEnabled: Boolean = true,
+    var leftClickPowderChests: Boolean = true,
+    var onlyCrystalHollows: Boolean = true,
+    var leftClickEtherwarp: Boolean = true,
+    var etherwarpRequireSneak: Boolean = true,
+    // Module Animations
+    var animEnabled: Boolean = true,
+    var animSize: Float = 0.5f,
+    var animX: Float = 0.0f,
+    var animY: Float = 0.0f,
+    var animZ: Float = -0.15f,
+    var animYaw: Float = 0.0f,
+    var animPitch: Float = 0.0f,
+    var animRoll: Float = 0.0f,
+    var animIgnoreHaste: Boolean = true,
+    var animSpeed: Int = 6,
+    var disableReSwing: Boolean = false,
+    var noEquipReset: Boolean = true,
+    var noSwing: Boolean = true,
+    // Canal de mise a jour
+    var updateChannel: String = "stable"
+)
+
+object SkyKitConfig {
+    private val gson = GsonBuilder().setPrettyPrinting().create()
+    private val configPath: Path by lazy { FabricLoader.getInstance().configDir.resolve("skykit/config.json") }
+
+    @Volatile
+    var data = SkyKitConfigData()
+        private set
+
+    // Accesseurs rapides sans allocation pour les mixins Java
+    @JvmStatic fun isAnimActive(): Boolean = data.animEnabled
+    @JvmStatic val animSize get() = data.animSize
+    @JvmStatic val animX get() = data.animX
+    @JvmStatic val animY get() = data.animY
+    @JvmStatic val animZ get() = data.animZ
+    @JvmStatic val animYaw get() = data.animYaw
+    @JvmStatic val animPitch get() = data.animPitch
+    @JvmStatic val animRoll get() = data.animRoll
+    @JvmStatic val animIgnoreHaste get() = data.animIgnoreHaste
+    @JvmStatic val animSpeed get() = data.animSpeed
+    @JvmStatic val shouldNotSwing get() = data.animEnabled && data.disableReSwing
+    @JvmStatic val shouldNoEquipReset get() = data.animEnabled && data.noEquipReset
+    @JvmStatic val shouldStopSwing get() = data.animEnabled && data.noSwing
+
+    fun load() {
+        data = loadFromPath(configPath)
+    }
+
+    internal fun loadFromPath(path: Path): SkyKitConfigData {
+        if (!Files.exists(path)) {
+            val defaults = SkyKitConfigData()
+            saveToPath(path, defaults)
+            return defaults
+        }
+        return VersionedJsonStore.readOrBackup(path, ::parse) { SkyKitConfigData() }
+    }
+
+    @Suppress("USELESS_ELVIS")
+    internal fun parse(raw: String): SkyKitConfigData? = runCatching {
+        val loaded = gson.fromJson(raw, SkyKitConfigData::class.java) ?: return null
+        sanitize(loaded)
+    }.getOrNull()
+
+    @Suppress("USELESS_ELVIS")
+    internal fun sanitize(loaded: SkyKitConfigData): SkyKitConfigData {
+        val channel: String? = loaded.updateChannel
+        return SkyKitConfigData(
+            schemaVersion = 1,
+            trackerEnabled = loaded.trackerEnabled,
+            pollIntervalSeconds = loaded.pollIntervalSeconds.coerceIn(1, 10),
+            trackInventory = loaded.trackInventory,
+            trackMenus = loaded.trackMenus,
+            trackChatEvents = loaded.trackChatEvents,
+            trackIslandChests = loaded.trackIslandChests,
+            trackStorages = loaded.trackStorages,
+            highlightFoundChests = loaded.highlightFoundChests,
+            showRecipeHud = loaded.showRecipeHud,
+            recipeHudX = loaded.recipeHudX.coerceIn(-1, 4096),
+            recipeHudY = loaded.recipeHudY.coerceIn(0, 4096),
+            qolEnabled = loaded.qolEnabled,
+            leftClickPowderChests = loaded.leftClickPowderChests,
+            onlyCrystalHollows = loaded.onlyCrystalHollows,
+            leftClickEtherwarp = loaded.leftClickEtherwarp,
+            etherwarpRequireSneak = loaded.etherwarpRequireSneak,
+            animEnabled = loaded.animEnabled,
+            animSize = if (loaded.animSize.isFinite()) loaded.animSize.coerceIn(0.1f, 3.0f) else 0.5f,
+            animX = if (loaded.animX.isFinite()) loaded.animX.coerceIn(-2.5f, 2.5f) else 0.0f,
+            animY = if (loaded.animY.isFinite()) loaded.animY.coerceIn(-2.5f, 2.5f) else 0.0f,
+            animZ = if (loaded.animZ.isFinite()) loaded.animZ.coerceIn(-2.5f, 3.0f) else -0.15f,
+            animYaw = if (loaded.animYaw.isFinite()) loaded.animYaw else 0.0f,
+            animPitch = if (loaded.animPitch.isFinite()) loaded.animPitch else 0.0f,
+            animRoll = if (loaded.animRoll.isFinite()) loaded.animRoll else 0.0f,
+            animIgnoreHaste = loaded.animIgnoreHaste,
+            animSpeed = loaded.animSpeed.coerceIn(0, 32),
+            disableReSwing = loaded.disableReSwing,
+            noEquipReset = loaded.noEquipReset,
+            noSwing = loaded.noSwing,
+            updateChannel = if (channel.isNullOrBlank()) "stable" else channel
+        )
+    }
+
+    fun save() {
+        saveToPath(configPath, data)
+    }
+
+    internal fun saveToPath(path: Path, cfg: SkyKitConfigData) {
+        runCatching { VersionedJsonStore.writeAtomic(path, gson.toJson(cfg)) }
+    }
+
+    fun isBetaChannel(): Boolean = data.updateChannel.equals("beta", ignoreCase = true)
+
+    fun toggleUpdateChannel(): String {
+        data.updateChannel = if (isBetaChannel()) "stable" else "beta"
+        save()
+        return data.updateChannel
+    }
+
+    fun resetTrackerDefaults() {
+        data.trackerEnabled = true
+        data.pollIntervalSeconds = 2
+        data.trackInventory = true
+        data.trackMenus = true
+        data.trackChatEvents = true
+        data.trackIslandChests = true
+        data.trackStorages = true
+        data.highlightFoundChests = true
+        data.showRecipeHud = true
+        data.recipeHudX = -1
+        data.recipeHudY = 8
+        save()
+    }
+
+    fun resetQolDefaults() {
+        data.qolEnabled = true
+        data.leftClickPowderChests = true
+        data.onlyCrystalHollows = true
+        data.leftClickEtherwarp = true
+        data.etherwarpRequireSneak = true
+        save()
+    }
+
+    fun resetAnimationsToVanilla() {
+        data.animEnabled = true
+        data.animSize = 1.0f
+        data.animX = 0.0f
+        data.animY = 0.0f
+        data.animZ = 0.0f
+        data.animYaw = 0.0f
+        data.animPitch = 0.0f
+        data.animRoll = 0.0f
+        data.animIgnoreHaste = false
+        data.animSpeed = 6
+        data.disableReSwing = false
+        data.noEquipReset = false
+        data.noSwing = false
+        save()
+    }
+}
