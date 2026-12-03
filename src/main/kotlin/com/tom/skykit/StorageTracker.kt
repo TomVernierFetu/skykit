@@ -4,15 +4,18 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.tom.skykit.mixin.ContainerScreenAccessor
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.item.ItemStack
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.math.sin
 
 enum class StorageCategory(
     val shortLabel: String,
@@ -90,6 +93,16 @@ data class UnifiedStorageItem(
         filter == StorageFilterGroup.ALL || sources.any { it.category.filterGroup == filter }
 }
 
+data class StorageHighlightTarget(
+    val groupKey: String,
+    val skyblockId: String,
+    val itemName: String,
+    val ecPages: Set<Int>,
+    val backpacks: Set<Int>,
+    val personalVault: Boolean,
+    val expiresAtMs: Long
+)
+
 class StorageTracker(private val writer: AsyncStateWriter) {
 
     private data class ActiveStorageSession(
@@ -117,6 +130,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     private var storageOverviewScanned = false
     private val expectedEcPages = LinkedHashSet<Int>()
     private val expectedBackpacks = LinkedHashSet<Int>()
+
+    @Volatile
+    var activeStorageHighlight: StorageHighlightTarget? = null
+        private set
 
     private var sacksCache: List<SackEntry> = emptyList()
     private var lastSacksMtime: Long = -1L
@@ -404,6 +421,143 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         val totalItemsInStorages = capturedStorages.values.sumOf { c -> c.items.sumOf { it.count } } +
             sacksCache.sumOf { it.amount }
         return Triple(storagesCount, sacksCount, totalItemsInStorages)
+    }
+
+    fun clearStorageHighlight() {
+        activeStorageHighlight = null
+    }
+
+    fun hasActiveStorageHighlight(): Boolean {
+        val target = activeStorageHighlight ?: return false
+        if (System.currentTimeMillis() >= target.expiresAtMs) {
+            activeStorageHighlight = null
+            return false
+        }
+        return true
+    }
+
+    fun canHighlightInPlayerStorage(item: UnifiedStorageItem): Boolean =
+        item.sources.any {
+            it.category == StorageCategory.ENDER_CHEST ||
+                it.category == StorageCategory.BACKPACK ||
+                it.category == StorageCategory.PERSONAL_VAULT
+        }
+
+    fun highlightItemInStorage(item: UnifiedStorageItem, durationMs: Long = 35_000L): StorageHighlightTarget? {
+        val ecs = LinkedHashSet<Int>()
+        val bps = LinkedHashSet<Int>()
+        var pv = false
+        for (src in item.sources) {
+            val cmd = src.openCommand?.trim().orEmpty()
+            when {
+                cmd.startsWith("ec ") -> cmd.removePrefix("ec ").trim().toIntOrNull()?.let { ecs.add(it) }
+                cmd.startsWith("bp ") -> cmd.removePrefix("bp ").trim().toIntOrNull()?.let { bps.add(it) }
+                cmd == "pv" -> pv = true
+            }
+        }
+        if (ecs.isEmpty() && bps.isEmpty() && !pv) return null
+        val target = StorageHighlightTarget(
+            groupKey = item.groupKey,
+            skyblockId = item.skyblockId,
+            itemName = item.name,
+            ecPages = ecs,
+            backpacks = bps,
+            personalVault = pv,
+            expiresAtMs = System.currentTimeMillis() + durationMs
+        )
+        activeStorageHighlight = target
+        return target
+    }
+
+    internal fun isOverviewSlotHighlighted(cleanSlotName: String, target: StorageHighlightTarget): Boolean {
+        ecOverviewRegex.find(cleanSlotName)?.groupValues?.get(1)?.toIntOrNull()?.let { page ->
+            if (page in target.ecPages) return true
+        }
+        bpSlotRegex.find(cleanSlotName)?.groupValues?.get(1)?.toIntOrNull()?.let { bp ->
+            if (bp in target.backpacks) return true
+        }
+        return target.personalVault && cleanSlotName.contains("personal vault", ignoreCase = true)
+    }
+
+    internal fun isContainerItemHighlighted(cleanSlotName: String, sbId: String, target: StorageHighlightTarget): Boolean {
+        if (target.skyblockId.isNotEmpty() && sbId.isNotEmpty()) {
+            return TextUtils.canonicalSkyblockId(sbId) == TextUtils.canonicalSkyblockId(target.skyblockId)
+        }
+        return cleanSlotName.equals(target.itemName, ignoreCase = true)
+    }
+
+    fun renderContainerHighlightOverlay(gui: GuiGraphicsExtractor, mc: Minecraft, screen: AbstractContainerScreen<*>) {
+        val cfg = SkyKitConfig.data
+        if (!cfg.trackerEnabled || !cfg.highlightStorageSlots) return
+        val target = activeStorageHighlight ?: return
+        val now = System.currentTimeMillis()
+        if (now >= target.expiresAtMs) {
+            activeStorageHighlight = null
+            return
+        }
+
+        val cleanTitle = TextUtils.clean(screen.title.string)
+        val isOverview = cleanTitle.equals("Storage", ignoreCase = true)
+        val isThirdPartyOverlay = screen.javaClass.simpleName.equals("StorageOverlayScreen", ignoreCase = true)
+        val classified = classifyMenuTitle(cleanTitle)
+        val isTargetStorageContainer = classified != null && (
+            classified.second == StorageCategory.ENDER_CHEST ||
+                classified.second == StorageCategory.BACKPACK ||
+                classified.second == StorageCategory.PERSONAL_VAULT
+            )
+        if (!isOverview && !isTargetStorageContainer) return
+        if (isOverview && (!cfg.highlightStorageOverview || isThirdPartyOverlay)) return
+
+        val accessor = screen as? ContainerScreenAccessor ?: return
+        val leftPos = accessor.`skykit$getLeftPos`()
+        val topPos = accessor.`skykit$getTopPos`()
+        val slots = screen.menu.slots
+        val containerSlots = maxOf(0, slots.size - 36)
+        if (containerSlots == 0) return
+
+        val pulse = 0.55 + 0.45 * sin(now / 160.0)
+        val fillAlpha = (52 + (pulse * 55).toInt()).coerceIn(30, 120)
+        val fillCol = (fillAlpha shl 24) or 0x00E5FF
+        val borderCol = (0xFF shl 24) or 0x00F0FF
+
+        for (i in 0 until containerSlots) {
+            val slot = slots[i]
+            if (!slot.isActive || !slot.hasItem()) continue
+            val sx = leftPos + slot.x
+            val sy = topPos + slot.y
+            if (sx < 0 || sy < 0 || sx + 16 > screen.width || sy + 16 > screen.height) continue
+
+            val stack = slot.item
+            val cleanName = TextUtils.clean(stack.hoverName.string)
+            val sbId = TextUtils.skyblockId(stack)
+            val matched = if (isOverview) {
+                isOverviewSlotHighlighted(cleanName, target)
+            } else {
+                isContainerItemHighlighted(cleanName, sbId, target)
+            }
+            if (matched) {
+                gui.fill(sx, sy, sx + 16, sy + 16, fillCol)
+                gui.outline(sx - 1, sy - 1, 18, 18, borderCol)
+            }
+        }
+    }
+
+    fun onContainerSlotClick(screen: AbstractContainerScreen<*>) {
+        val target = activeStorageHighlight ?: return
+        val hovered = (screen as? ContainerScreenAccessor)?.`skykit$getHoveredSlot`() ?: return
+        if (!hovered.hasItem()) return
+        val cleanTitle = TextUtils.clean(screen.title.string)
+        val classified = classifyMenuTitle(cleanTitle) ?: return
+        if (classified.second != StorageCategory.ENDER_CHEST &&
+            classified.second != StorageCategory.BACKPACK &&
+            classified.second != StorageCategory.PERSONAL_VAULT
+        ) {
+            return
+        }
+        val stack = hovered.item
+        if (isContainerItemHighlighted(TextUtils.clean(stack.hoverName.string), TextUtils.skyblockId(stack), target)) {
+            activeStorageHighlight = null
+        }
     }
 
     internal fun openCommandFor(containerKey: String, category: StorageCategory): String? = when (category) {

@@ -43,8 +43,11 @@ data class SkyblockRecipe(
 
 data class PinnedRecipeEntry(
     val skyblockId: String,
-    val amount: Int = 1
-)
+    val amount: Int = 1,
+    val inHud: Boolean? = null
+) {
+    val isHudActive: Boolean get() = inHud ?: true
+}
 
 data class TrackedRecipesSnapshot(
     val schemaVersion: Int = 1,
@@ -86,8 +89,11 @@ data class CraftPlan(
     val targetAmount: Int,
     val nodes: List<CraftPlanNode>,
     val rawMaterials: List<RawMaterialNeed>,
-    val allReady: Boolean
+    val allReady: Boolean,
+    val completionPercent: Int
 )
+
+enum class HudToggleResult { SHOWN, HIDDEN, HUD_FULL, NOT_PINNED }
 
 class RecipeTracker(
     private val writer: AsyncStateWriter,
@@ -96,7 +102,8 @@ class RecipeTracker(
     private val storages: StorageTracker
 ) {
     companion object {
-        const val MAX_PINNED_RECIPES = 3
+        const val MAX_PINNED_RECIPES = 10
+        const val MAX_HUD_RECIPES = 3
 
         // Filtre les noeuds visibles dans le HUD d'inventaire (sous-recettes repliees par defaut)
         fun filterHudTreeNodes(
@@ -477,9 +484,17 @@ class RecipeTracker(
 
     fun pinnedList(): List<PinnedRecipeEntry> = pinnedRecipes.toList()
 
+    fun hudPinnedList(): List<PinnedRecipeEntry> =
+        pinnedRecipes.filter { it.isHudActive }.take(MAX_HUD_RECIPES)
+
     fun isPinned(skyblockId: String): Boolean {
         val canon = TextUtils.canonicalSkyblockId(skyblockId)
         return pinnedRecipes.any { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+    }
+
+    fun isInHud(skyblockId: String): Boolean {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        return hudPinnedList().any { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
     }
 
     fun pinnedAmountFor(skyblockId: String): Int? {
@@ -509,13 +524,59 @@ class RecipeTracker(
             lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
             false
         } else {
-            pinnedRecipes.add(PinnedRecipeEntry(canon, amount.coerceIn(1, 999)))
-            lastPinNotice = null
+            val putInHud = hudPinnedList().size < MAX_HUD_RECIPES
+            pinnedRecipes.add(PinnedRecipeEntry(canon, amount.coerceIn(1, 999), inHud = putInHud))
+            lastPinNotice = if (!putInHud) "Pinned (HUD full 3/3 — toggle HUD to swap)" else null
+            if (!putInHud) lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
             true
         }
         invalidateHudAndMonitors()
         writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         return pinnedNow
+    }
+
+    fun toggleHudVisibility(skyblockId: String): HudToggleResult {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        val idx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+        if (idx < 0) return HudToggleResult.NOT_PINNED
+        val entry = pinnedRecipes[idx]
+        return if (entry.isHudActive) {
+            pinnedRecipes[idx] = entry.copy(inHud = false)
+            invalidateHudAndMonitors()
+            writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+            HudToggleResult.HIDDEN
+        } else if (hudPinnedList().size >= MAX_HUD_RECIPES) {
+            HudToggleResult.HUD_FULL
+        } else {
+            pinnedRecipes[idx] = entry.copy(inHud = true)
+            invalidateHudAndMonitors()
+            writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+            HudToggleResult.SHOWN
+        }
+    }
+
+    fun setInHud(skyblockId: String, visible: Boolean) {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        val idx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+        if (idx >= 0) {
+            pinnedRecipes[idx] = pinnedRecipes[idx].copy(inHud = visible)
+            invalidateHudAndMonitors()
+            writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+        }
+    }
+
+    fun replaceHudPin(oldSkyblockId: String, newSkyblockId: String): Boolean {
+        val oldCanon = TextUtils.canonicalSkyblockId(oldSkyblockId)
+        val newCanon = TextUtils.canonicalSkyblockId(newSkyblockId)
+        val oldIdx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == oldCanon }
+        val newIdx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == newCanon }
+        if (oldIdx < 0 || newIdx < 0) return false
+        pinnedRecipes[oldIdx] = pinnedRecipes[oldIdx].copy(inHud = false)
+        pinnedRecipes[newIdx] = pinnedRecipes[newIdx].copy(inHud = true)
+        lastPinNotice = null
+        invalidateHudAndMonitors()
+        writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+        return true
     }
 
     fun unpin(skyblockId: String): Boolean {
@@ -533,7 +594,7 @@ class RecipeTracker(
         val canon = TextUtils.canonicalSkyblockId(skyblockId)
         val idx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
         if (idx >= 0) {
-            pinnedRecipes[idx] = PinnedRecipeEntry(canon, amount.coerceIn(1, 999))
+            pinnedRecipes[idx] = pinnedRecipes[idx].copy(amount = amount.coerceIn(1, 999))
             invalidateHudAndMonitors()
             writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         }
@@ -677,17 +738,25 @@ class RecipeTracker(
         }.sortedWith(compareByDescending<RawMaterialNeed> { it.missing > 0L }.thenByDescending { it.missing }.thenBy { it.displayName })
 
         val allReady = rawList.all { it.missing == 0L } && nodes.all { it.status == CraftNodeStatus.READY }
+        val totalUnits = rawList.sumOf { it.totalNeeded.coerceAtLeast(0L) }
+        val coveredUnits = rawList.sumOf { (it.totalNeeded - it.missing).coerceIn(0L, it.totalNeeded.coerceAtLeast(0L)) }
+        val pct = when {
+            allReady -> 100
+            totalUnits <= 0L -> if (nodes.all { it.status == CraftNodeStatus.READY }) 100 else 0
+            else -> ((coveredUnits * 100L) / totalUnits).toInt().coerceIn(0, 99)
+        }
         return CraftPlan(
             recipe = recipe,
             targetAmount = targetAmount,
             nodes = nodes,
             rawMaterials = rawList,
-            allReady = allReady
+            allReady = allReady,
+            completionPercent = pct
         )
     }
 
     fun buildHudPreviewLines(mc: Minecraft): List<String> {
-        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        val activePins = hudPinnedList()
         val plans = if (activePins.isNotEmpty()) {
             val catalog = storages.buildUnifiedCatalog(mc, islandChests)
             activePins.mapNotNull { pin -> recipeFor(pin.skyblockId)?.let { buildCraftPlan(it, pin.amount, catalog) } }
@@ -708,7 +777,7 @@ class RecipeTracker(
     private fun formatCompactHudLines(plans: List<CraftPlan>): List<String> {
         val lines = ArrayList<String>()
         for (plan in plans) {
-            val headerStatus = if (plan.allReady) "§aREADY" else "§e${plan.rawMaterials.count { it.missing > 0L }} missing"
+            val headerStatus = if (plan.allReady) "§a100% READY" else "§e${plan.completionPercent}% §7(${plan.rawMaterials.count { it.missing > 0L }}m)"
             val qtyTag = if (plan.targetAmount > 1) " §bx${plan.targetAmount}" else ""
             lines.add("§b▼ §6${plan.recipe.displayName}$qtyTag §7($headerStatus§7)")
             val visibleNodes = filterHudTreeNodes(plan.nodes, plan.recipe.skyblockId, hudExpandedNodes)
@@ -769,13 +838,22 @@ class RecipeTracker(
     }
 
     // Retourne la liste des messages chat a envoyer lorsqu'un materiau ou tout le craft devient pret
-    internal fun evaluateProgressNotifications(plan: CraftPlan): List<String> =
-        evaluateMultiProgressNotifications(listOf(plan))
+    internal fun evaluateProgressNotifications(
+        plan: CraftPlan,
+        notifyMaterials: Boolean = SkyKitConfig.data.notifyRecipeMaterials,
+        notifyCraft: Boolean = SkyKitConfig.data.notifyCraftReady
+    ): List<String> =
+        evaluateMultiProgressNotifications(listOf(plan), notifyMaterials, notifyCraft)
 
-    internal fun evaluateMultiProgressNotifications(plans: List<CraftPlan>): List<String> {
+    internal fun evaluateMultiProgressNotifications(
+        plans: List<CraftPlan>,
+        notifyMaterials: Boolean = SkyKitConfig.data.notifyRecipeMaterials,
+        notifyCraft: Boolean = SkyKitConfig.data.notifyCraftReady
+    ): List<String> {
         val activeIds = plans.map { it.recipe.skyblockId }.toSet()
         monitoredPins.keys.retainAll(activeIds)
         val alerts = ArrayList<String>()
+        val sentMaterialIds = HashSet<String>()
 
         for (plan in plans) {
             val id = plan.recipe.skyblockId
@@ -792,13 +870,13 @@ class RecipeTracker(
             for (raw in plan.rawMaterials) {
                 val isReady = raw.missing == 0L
                 val wasReady = existing.materialReady[raw.skyblockId] ?: false
-                if (!wasReady && isReady) {
-                    alerts.add("§b[SkyKit]§a ✓ Material farmed: §f${raw.displayName} §7(§a${raw.totalNeeded}/${raw.totalNeeded}§7)")
+                if (!wasReady && isReady && notifyMaterials && sentMaterialIds.add(raw.skyblockId)) {
+                    alerts.add("§b[SkyKit] §a✓ Material farmed: §f${raw.displayName} §7(§a${raw.totalNeeded}/${raw.totalNeeded}§7)")
                 }
                 existing.materialReady[raw.skyblockId] = isReady
             }
-            if (!existing.recipeReady && plan.allReady) {
-                alerts.add("§b[SkyKit]§a ★ Craft ready! §fAll materials for §6${plan.recipe.displayName} §fare ready!")
+            if (!existing.recipeReady && plan.allReady && notifyCraft) {
+                alerts.add("§b[SkyKit] §a★ Craft ready! §fAll materials for §6${plan.recipe.displayName} §fare ready!")
             }
             existing.recipeReady = plan.allReady
         }
@@ -806,8 +884,9 @@ class RecipeTracker(
     }
 
     fun tickProgress(mc: Minecraft) {
-        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.notifyRecipeMaterials) return
-        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        val cfg = SkyKitConfig.data
+        if (!cfg.trackerEnabled || (!cfg.notifyRecipeMaterials && !cfg.notifyCraftReady)) return
+        val activePins = hudPinnedList()
         if (activePins.isEmpty() || !collector.isOnSkyblock(mc)) return
         progressTickCounter++
         if (progressTickCounter < 20) return
@@ -816,20 +895,20 @@ class RecipeTracker(
         val plans = refreshCachedPlansIfNeeded(mc, force = true)
         if (plans.isEmpty()) return
 
-        val alerts = evaluateMultiProgressNotifications(plans)
+        val alerts = evaluateMultiProgressNotifications(plans, cfg.notifyRecipeMaterials, cfg.notifyCraftReady)
         for (msg in alerts) {
             mc.gui.hud.chat.addClientSystemMessage(Component.literal(msg))
         }
     }
 
     private fun refreshCachedPlansIfNeeded(mc: Minecraft, force: Boolean = false): List<CraftPlan> {
-        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        val activePins = hudPinnedList()
         if (activePins.isEmpty()) {
             cachedHudPlans = emptyList()
             cachedHudPinKey = ""
             return emptyList()
         }
-        val pinKey = activePins.joinToString("|") { "${it.skyblockId}:${it.amount}" }
+        val pinKey = activePins.joinToString("|") { "${it.skyblockId}:${it.amount}:${it.isHudActive}" }
         val now = System.currentTimeMillis()
         val gen = repoGeneration
         if (force || cachedHudPlans.isEmpty() || cachedHudGeneration != gen || cachedHudPinKey != pinKey || now - lastHudRefreshMs > 1500L) {
@@ -850,7 +929,7 @@ class RecipeTracker(
         if (!containerMode && cfg.recipeHudInInventoryOnly) return false
         if (cfg.hideRecipeHudOutsideSkyblock && !collector.isOnSkyblock(mc)) return false
         if (cfg.hideRecipeHudInDungeon && collector.isInDungeon(mc)) return false
-        return pinnedRecipes.isNotEmpty()
+        return hudPinnedList().isNotEmpty()
     }
 
     private sealed class HudRenderRow {
@@ -890,7 +969,7 @@ class RecipeTracker(
             val id = plan.recipe.skyblockId
             val pinCollapsed = id in hudCollapsedPins
             val qtyTag = if (plan.targetAmount > 1) " §bx${plan.targetAmount}" else ""
-            val statusTag = if (plan.allReady) "§aREADY" else "§e${plan.rawMaterials.count { it.missing > 0L }}m"
+            val statusTag = if (plan.allReady) "§a100% READY" else "§e${plan.completionPercent}%"
             val title = "${plan.recipe.displayName}$qtyTag"
             maxContentW = max(maxContentW, 12 + font.width(title) + 6 + font.width(statusTag) + controlsReserveW)
             rows.add(HudRenderRow.Header(id, pinCollapsed, title, statusTag))
@@ -1094,7 +1173,7 @@ class RecipeTracker(
                         val cur = pinnedAmountFor(box.targetKey) ?: 1
                         if (cur < 999) updatePinnedAmount(box.targetKey, cur + 1)
                     }
-                    HudActionType.UNPIN -> unpin(box.targetKey)
+                    HudActionType.UNPIN -> setInHud(box.targetKey, false)
                 }
                 return true
             }

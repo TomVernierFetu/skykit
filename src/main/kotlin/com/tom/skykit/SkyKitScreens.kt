@@ -141,12 +141,35 @@ object SkyKitScreens {
                             setter = { cfg.recipeHudInInventoryOnly = it }
                         )
                     ),
-                    ConfigNode.Option(
-                        ConfigOption.Toggle(
-                            title = "Material Farmed Chat Alert",
-                            description = "Send a chat notification when you finish farming a required material.",
-                            getter = { cfg.notifyRecipeMaterials },
-                            setter = { cfg.notifyRecipeMaterials = it }
+                    ConfigNode.Group(
+                        id = "recipe_chat",
+                        title = "Chat Notifications",
+                        defaultExpanded = true,
+                        children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Material Farmed Alert",
+                                    description = "Notify once in chat when a required material reaches 100%.",
+                                    getter = { cfg.notifyRecipeMaterials },
+                                    setter = { cfg.notifyRecipeMaterials = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Craft Ready Alert",
+                                    description = "Notify in chat when all materials for a pinned recipe are ready.",
+                                    getter = { cfg.notifyCraftReady },
+                                    setter = { cfg.notifyCraftReady = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "NEU Sync Chat Result",
+                                    description = "Print a summary in chat when Refresh NEU Recipes finishes.",
+                                    getter = { cfg.notifyRepoRefreshInChat },
+                                    setter = { cfg.notifyRepoRefreshInChat = it }
+                                )
+                            )
                         )
                     ),
                     ConfigNode.Option(
@@ -175,9 +198,11 @@ object SkyKitScreens {
                                             detail.contains("recipes", ignoreCase = true) -> "Done"
                                             else -> "Failed"
                                         }
-                                        Minecraft.getInstance().gui.hud.chat.addClientSystemMessage(
-                                            Component.literal("§b[SkyKit] §fNEU Recipes: §a$detail")
-                                        )
+                                        if (cfg.notifyRepoRefreshInChat) {
+                                            Minecraft.getInstance().gui.hud.chat.addClientSystemMessage(
+                                                Component.literal("§b[SkyKit] §fNEU Recipes: §a$detail")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -211,6 +236,22 @@ object SkyKitScreens {
                             description = "Draw a 3D beam and highlight chests until opened (or 30s timeout).",
                             getter = { cfg.highlightFoundChests },
                             setter = { cfg.highlightFoundChests = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Highlight Slots in EC / Backpacks",
+                            description = "Glow matching item slots inside opened Ender Chests, Backpacks and Vault.",
+                            getter = { cfg.highlightStorageSlots },
+                            setter = { cfg.highlightStorageSlots = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Highlight Icons in /storage",
+                            description = "Glow matching EC/Backpack icons in vanilla /storage (skips custom overlays).",
+                            getter = { cfg.highlightStorageOverview },
+                            setter = { cfg.highlightStorageOverview = it }
                         )
                     ),
                     ConfigNode.Option(
@@ -459,6 +500,14 @@ object SkyKitScreens {
                             description = "Stable: validated releases only. Beta: also receives test (-beta) builds.",
                             valueLabel = { if (SkyKitConfig.isBetaChannel()) "Beta" else "Stable" },
                             onCycle = { SkyKitConfig.toggleUpdateChannel() }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Update Ready Chat Notice",
+                            description = "Show a chat message when AutoUpdater downloads a newer SkyKit release.",
+                            getter = { cfg.notifyUpdatesInChat },
+                            setter = { cfg.notifyUpdatesInChat = it }
                         )
                     ),
                     ConfigNode.Option(

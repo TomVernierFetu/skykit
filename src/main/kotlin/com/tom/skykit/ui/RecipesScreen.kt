@@ -3,7 +3,9 @@ package com.tom.skykit.ui
 import com.tom.skykit.CraftNodeStatus
 import com.tom.skykit.CraftPlan
 import com.tom.skykit.CraftPlanNode
+import com.tom.skykit.HudToggleResult
 import com.tom.skykit.IslandChestTracker
+import com.tom.skykit.PriceSource
 import com.tom.skykit.RecipeKind
 import com.tom.skykit.RecipeTracker
 import com.tom.skykit.SkyBlockPriceService
@@ -111,6 +113,14 @@ class RecipesScreen(
         val h: Int
     )
 
+    private data class HudReplaceHitbox(
+        val oldRecipeId: String,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int
+    )
+
     private val numFormat: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
 
     private var searchQuery = if (initialQuery.isNotBlank()) initialQuery else savedQuery
@@ -139,6 +149,10 @@ class RecipesScreen(
     private val recipeHitboxes = ArrayList<RecipeRowHitbox>()
     private val foldHitboxes = ArrayList<FoldRowHitbox>()
     private val waypointHitboxes = ArrayList<WaypointHitbox>()
+    private val hudReplaceHitboxes = ArrayList<HudReplaceHitbox>()
+    private var hudReplaceTargetId: String? = null
+    private var hudReplaceCancelBounds: IntArray? = null
+    private var hudBtnBounds: IntArray? = null
     private var pinBtnBounds: IntArray? = null
     private var wikiBtnBounds: IntArray? = null
     private var minusBtnBounds: IntArray? = null
@@ -276,7 +290,7 @@ class RecipesScreen(
         graphics.text(font, title, px + pad + 6, py + 7, 0xFFE6EEF8.toInt())
 
         val pinNotice = recipes.currentPinNotice()
-        val topRightText = pinNotice ?: "${recipes.statusDetail} | ★ ${recipes.pinnedList().size}/${RecipeTracker.MAX_PINNED_RECIPES}"
+        val topRightText = pinNotice ?: "${recipes.statusDetail} | ★ ${recipes.pinnedList().size}/${RecipeTracker.MAX_PINNED_RECIPES} (HUD ${recipes.hudPinnedList().size}/${RecipeTracker.MAX_HUD_RECIPES})"
         val statusW = font.width(topRightText)
         graphics.text(font, topRightText, px + pw - pad - 6 - statusW, py + 7, if (pinNotice != null) 0xFFFF7766.toInt() else 0xFF66EE99.toInt())
 
@@ -285,6 +299,9 @@ class RecipesScreen(
         recipeHitboxes.clear()
         foldHitboxes.clear()
         waypointHitboxes.clear()
+        hudReplaceHitboxes.clear()
+        hudReplaceCancelBounds = null
+        hudBtnBounds = null
         pinBtnBounds = null
         wikiBtnBounds = null
         minusBtnBounds = null
@@ -298,8 +315,11 @@ class RecipesScreen(
             ?: selectedRecipeId?.let { recipes.recipeFor(it) }
             ?: filtered.firstOrNull()
 
-        renderLeftList(graphics, filtered, selected, mouseX, mouseY)
-        renderRightPlan(graphics, selected, mouseX, mouseY)
+        val hoverMouseX = if (hudReplaceTargetId != null) -1 else mouseX
+        val hoverMouseY = if (hudReplaceTargetId != null) -1 else mouseY
+        renderLeftList(graphics, filtered, selected, hoverMouseX, hoverMouseY)
+        renderRightPlan(graphics, selected, hoverMouseX, hoverMouseY)
+        hudReplaceTargetId?.let { renderHudReplacePopup(graphics, it, mouseX, mouseY) }
     }
 
     private fun filterRecipes(all: List<SkyblockRecipe>): List<SkyblockRecipe> {
@@ -375,7 +395,11 @@ class RecipesScreen(
 
                     val kindTag = if (r.kind == RecipeKind.FORGE) "§6Forge" else "§7Craft"
                     val kindW = font.width(kindTag) + 6
-                    val pinPrefix = if (recipes.isPinned(r.skyblockId)) "§e★ " else ""
+                    val pinPrefix = when {
+                        recipes.isInHud(r.skyblockId) -> "§bHUD §e★ "
+                        recipes.isPinned(r.skyblockId) -> "§e★ "
+                        else -> ""
+                    }
                     val textMaxW = max(40, innerW - 26 - kindW)
                     graphics.text(font, trimText("$pinPrefix§f${r.displayName}", textMaxW), innerX + 22, curY + 7, 0xFFFFFFFF.toInt())
                     graphics.text(font, kindTag, innerX + innerW - kindW + 1, curY + 7, 0xFFFFFFFF.toInt())
@@ -445,34 +469,82 @@ class RecipesScreen(
         pinBtnBounds = intArrayOf(pinX, pinY, pinW, pinH)
 
         val wikiW = 34
-        val wikiX = pinX - wikiW - 4
-        val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in pinY until (pinY + pinH)
-        drawBevelBox(
-            graphics, wikiX, pinY, wikiW, pinH,
-            if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
-            0xFF55C8E8.toInt()
-        )
-        graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, pinY + 4, 0xFFCCF8FF.toInt())
-        wikiBtnBounds = intArrayOf(wikiX, pinY, wikiW, pinH)
+        val leftActionX: Int
+        if (isPinned) {
+            val hudActive = recipes.isInHud(selected.skyblockId)
+            val hudW = 48
+            val hudX = pinX - hudW - 4
+            val hudHover = mouseX in hudX until (hudX + hudW) && mouseY in pinY until (pinY + pinH)
+            drawBevelBox(
+                graphics, hudX, pinY, hudW, pinH,
+                if (hudActive) 0xFF17383E.toInt() else if (hudHover) 0xFF283042.toInt() else 0xFF1E2432.toInt(),
+                if (hudActive) 0xFF00DCEB.toInt() else 0xFF52627E.toInt()
+            )
+            graphics.centeredText(
+                font,
+                if (hudActive) "HUD: ON" else "HUD: OFF",
+                hudX + hudW / 2,
+                pinY + 4,
+                if (hudActive) 0xFFCCF8FF.toInt() else 0xFFB0B8C8.toInt()
+            )
+            hudBtnBounds = intArrayOf(hudX, pinY, hudW, pinH)
 
-        val titleMaxW = max(50, wikiX - (padX + 20) - 6)
+            val wikiX = hudX - wikiW - 4
+            val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in pinY until (pinY + pinH)
+            drawBevelBox(
+                graphics, wikiX, pinY, wikiW, pinH,
+                if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
+                0xFF55C8E8.toInt()
+            )
+            graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, pinY + 4, 0xFFCCF8FF.toInt())
+            wikiBtnBounds = intArrayOf(wikiX, pinY, wikiW, pinH)
+            leftActionX = wikiX
+        } else {
+            val wikiX = pinX - wikiW - 4
+            val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in pinY until (pinY + pinH)
+            drawBevelBox(
+                graphics, wikiX, pinY, wikiW, pinH,
+                if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
+                0xFF55C8E8.toInt()
+            )
+            graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, pinY + 4, 0xFFCCF8FF.toInt())
+            wikiBtnBounds = intArrayOf(wikiX, pinY, wikiW, pinH)
+            leftActionX = wikiX
+        }
+
+        val titleMaxW = max(50, leftActionX - (padX + 20) - 6)
         graphics.text(font, trimText("§f${selected.displayName}", titleMaxW), padX + 20, ry + 7, 0xFFFFFFFF.toInt())
 
-        val statusTxt = if (plan.allReady) "§aAll materials ready!" else "§e${plan.rawMaterials.count { it.missing > 0L }} missing raw item(s)"
+        val statusTxt = if (plan.allReady) "§a100% Ready!" else "§e${plan.completionPercent}% §7| §e${plan.rawMaterials.count { it.missing > 0L }} missing raw"
         val durTxt = if (selected.durationSeconds > 0) " | ${formatDuration(selected.durationSeconds)}" else ""
         graphics.text(font, trimText("${selected.kind.label}$durTxt | $statusTxt", titleMaxW), padX + 20, ry + 17, 0xFFAEC0D8.toInt())
 
-        val missingCost = plan.rawMaterials.sumOf { raw ->
-            if (raw.missing > 0L) raw.missing * (SkyBlockPriceService.priceFor(raw.skyblockId)?.unitPrice ?: 0.0) else 0.0
+        var missingInstCost = 0.0
+        var missingOrderCost = 0.0
+        for (raw in plan.rawMaterials) {
+            if (raw.missing > 0L) {
+                SkyBlockPriceService.priceFor(raw.skyblockId)?.let { p ->
+                    missingInstCost += raw.missing * p.unitPrice
+                    missingOrderCost += raw.missing * p.effectiveBuyOrder
+                }
+            }
         }
         val productPrice = SkyBlockPriceService.priceFor(selected.skyblockId)
         val priceParts = ArrayList<String>()
-        if (missingCost > 0.0) {
-            priceParts.add("§6Missing Cost: §e${SkyBlockPriceService.formatCoins(missingCost)}")
+        if (missingInstCost > 0.0) {
+            val orderTxt = if (missingOrderCost > 0.0 && missingOrderCost != missingInstCost) {
+                " §7/ Ord §e${SkyBlockPriceService.formatCoins(missingOrderCost)}"
+            } else ""
+            priceParts.add("§6Missing: §e${SkyBlockPriceService.formatCoins(missingInstCost)}$orderTxt")
         }
         if (productPrice != null) {
             val marketTotal = productPrice.unitPrice * targetAmount
-            priceParts.add("§7Buy (${productPrice.source.tag}): §e${SkyBlockPriceService.formatCoins(marketTotal)}")
+            if (productPrice.source == PriceSource.BAZAAR) {
+                val ordTotal = productPrice.effectiveBuyOrder * targetAmount
+                priceParts.add("§7BZ Inst: §e${SkyBlockPriceService.formatCoins(marketTotal)} §7/ Ord: §e${SkyBlockPriceService.formatCoins(ordTotal)}")
+            } else {
+                priceParts.add("§7${productPrice.source.tag}: §e${SkyBlockPriceService.formatCoins(marketTotal)}")
+            }
         }
         var barY = ry + 31
         if (priceParts.isNotEmpty()) {
@@ -564,7 +636,11 @@ class RecipesScreen(
                 val baseHint = node.sources.firstOrNull()?.let { "${it.category.badgeColor}[${it.sourceLabel} x${formatNum(it.count.toLong())}]" }
                     ?: if (node.recipeKind != null) "§8[${node.recipeKind.label} sub-step]" else "§8Not in storage"
                 val unitPriceTag = SkyBlockPriceService.priceFor(node.skyblockId)?.let { p ->
-                    " §8• §6${p.source.tag}: §e${SkyBlockPriceService.formatCoins(p.unitPrice)}"
+                    if (p.source == PriceSource.BAZAAR) {
+                        " §8• §6BZ: §e${SkyBlockPriceService.formatCoins(p.unitPrice)} §7/ Ord §e${SkyBlockPriceService.formatCoins(p.effectiveBuyOrder)}"
+                    } else {
+                        " §8• §6${p.source.tag}: §e${SkyBlockPriceService.formatCoins(p.unitPrice)}"
+                    }
                 } ?: ""
                 val srcHint = "$baseHint$unitPriceTag"
                 graphics.text(font, trimText(line1, maxTw), tx, curY + 4, 0xFFFFFFFF.toInt())
@@ -619,12 +695,73 @@ class RecipesScreen(
         graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
     }
 
+    private fun renderHudReplacePopup(graphics: GuiGraphicsExtractor, targetId: String, mouseX: Int, mouseY: Int) {
+        graphics.fill(0, 0, width, height, 0x99000000.toInt())
+        val hudPins = recipes.hudPinnedList()
+        val targetName = recipes.recipeFor(targetId)?.displayName ?: targetId
+        val mw = min(width - 24, 280)
+        val mh = 68 + hudPins.size * 24
+        val mx = (width - mw) / 2
+        val my = (height - mh) / 2
+        drawBevelBox(graphics, mx, my, mw, mh, 0xFF151922.toInt(), 0xFF00DCEB.toInt())
+        graphics.centeredText(font, "HUD Limit (${RecipeTracker.MAX_HUD_RECIPES}/${RecipeTracker.MAX_HUD_RECIPES})", mx + mw / 2, my + 8, 0xFF55FFFF.toInt())
+        graphics.centeredText(font, trimText("Replace one HUD recipe with $targetName:", mw - 14), mx + mw / 2, my + 20, 0xFFD0D8E8.toInt())
+
+        var by = my + 36
+        for (pin in hudPins) {
+            val name = recipes.recipeFor(pin.skyblockId)?.displayName ?: pin.skyblockId
+            val bw = mw - 20
+            val bx = mx + 10
+            val bh = 20
+            val hov = mouseX in bx until (bx + bw) && mouseY in by until (by + bh)
+            drawBevelBox(
+                graphics, bx, by, bw, bh,
+                if (hov) 0xFF233246.toInt() else 0xFF1B212E.toInt(),
+                if (hov) 0xFF55FFFF.toInt() else 0xFF3E4A62.toInt()
+            )
+            graphics.centeredText(font, trimText("Replace: $name", bw - 10), bx + bw / 2, by + 6, 0xFFFFFFFF.toInt())
+            hudReplaceHitboxes.add(HudReplaceHitbox(pin.skyblockId, bx, by, bw, bh))
+            by += 24
+        }
+
+        val cancelW = 86
+        val cancelX = mx + (mw - cancelW) / 2
+        val cancelY = my + mh - 24
+        val cancelH = 17
+        val cHov = mouseX in cancelX until (cancelX + cancelW) && mouseY in cancelY until (cancelY + cancelH)
+        drawBevelBox(
+            graphics, cancelX, cancelY, cancelW, cancelH,
+            if (cHov) 0xFF3B2428.toInt() else 0xFF291B1F.toInt(),
+            0xFF995555.toInt()
+        )
+        graphics.centeredText(font, "Cancel", cancelX + cancelW / 2, cancelY + 5, 0xFFFFCCCC.toInt())
+        hudReplaceCancelBounds = intArrayOf(cancelX, cancelY, cancelW, cancelH)
+    }
+
     override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
-        if (super.mouseClicked(event, doubleClick)) return true
         val mx = event.x()
         val my = event.y()
-
         fun hit(b: IntArray?): Boolean = b != null && mx in b[0].toDouble()..(b[0] + b[2]).toDouble() && my in b[1].toDouble()..(b[1] + b[3]).toDouble()
+
+        val replaceTarget = hudReplaceTargetId
+        if (replaceTarget != null) {
+            if (hit(hudReplaceCancelBounds)) {
+                hudReplaceTargetId = null
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                return true
+            }
+            for (h in hudReplaceHitboxes) {
+                if (mx in h.x.toDouble()..(h.x + h.w).toDouble() && my in h.y.toDouble()..(h.y + h.h).toDouble()) {
+                    recipes.replaceHudPin(h.oldRecipeId, replaceTarget)
+                    hudReplaceTargetId = null
+                    AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                    return true
+                }
+            }
+            return true
+        }
+
+        if (super.mouseClicked(event, doubleClick)) return true
 
         val selected = cachedPlan?.recipe
         if (selected != null) {
@@ -636,6 +773,14 @@ class RecipesScreen(
                         URLEncoder.encode(selected.displayName.replace(' ', '_'), StandardCharsets.UTF_8).replace("+", "_")
                     )
                 Util.getPlatform().openUri(url)
+                return true
+            }
+            if (hit(hudBtnBounds)) {
+                when (recipes.toggleHudVisibility(selected.skyblockId)) {
+                    HudToggleResult.HUD_FULL -> hudReplaceTargetId = selected.skyblockId
+                    else -> Unit
+                }
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 return true
             }
             if (hit(pinBtnBounds)) {
@@ -733,6 +878,10 @@ class RecipesScreen(
     }
 
     override fun keyPressed(event: KeyEvent): Boolean {
+        if (event.key() == 256 && hudReplaceTargetId != null) {
+            hudReplaceTargetId = null
+            return true
+        }
         if (event.key() == 256 && searchQuery.isNotEmpty() && searchBox?.isFocused == true) {
             searchQuery = ""
             searchBox?.value = ""

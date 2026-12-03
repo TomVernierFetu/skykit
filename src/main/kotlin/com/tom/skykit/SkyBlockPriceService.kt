@@ -19,8 +19,13 @@ enum class PriceSource(val tag: String) {
 data class ItemPriceInfo(
     val source: PriceSource,
     val unitPrice: Double,
-    val sellPrice: Double? = null
-)
+    val sellPrice: Double? = null,
+    val buyOrderPrice: Double? = null,
+    val sellOfferPrice: Double? = null
+) {
+    val effectiveBuyOrder: Double get() = buyOrderPrice ?: sellPrice ?: unitPrice
+    val effectiveSellOffer: Double get() = sellOfferPrice ?: unitPrice
+}
 
 object SkyBlockPriceService {
     private const val BAZAAR_URL = "https://api.hypixel.net/v2/skyblock/bazaar"
@@ -39,6 +44,8 @@ object SkyBlockPriceService {
 
     private val bazaarBuyPrices = ConcurrentHashMap<String, Double>()
     private val bazaarSellPrices = ConcurrentHashMap<String, Double>()
+    private val bazaarBuyOrderPrices = ConcurrentHashMap<String, Double>()
+    private val bazaarSellOfferPrices = ConcurrentHashMap<String, Double>()
     private val lbinPrices = ConcurrentHashMap<String, Double>()
     private val npcPrices = ConcurrentHashMap<String, Double>()
 
@@ -84,11 +91,15 @@ object SkyBlockPriceService {
 
     private fun fetchBazaarSync() {
         val body = getUrl(BAZAAR_URL) ?: return
-        parseBazaarJson(body)?.let { (buy, sell) ->
+        parseBazaarDetailedJson(body)?.let { d ->
             bazaarBuyPrices.clear()
-            bazaarBuyPrices.putAll(buy)
+            bazaarBuyPrices.putAll(d.instantBuy)
             bazaarSellPrices.clear()
-            bazaarSellPrices.putAll(sell)
+            bazaarSellPrices.putAll(d.instantSell)
+            bazaarBuyOrderPrices.clear()
+            bazaarBuyOrderPrices.putAll(d.buyOrder)
+            bazaarSellOfferPrices.clear()
+            bazaarSellOfferPrices.putAll(d.sellOffer)
         }
     }
 
@@ -110,22 +121,45 @@ object SkyBlockPriceService {
         }
     }
 
-    internal fun parseBazaarJson(raw: String): Pair<Map<String, Double>, Map<String, Double>>? = runCatching {
+    internal data class ParsedBazaarMarket(
+        val instantBuy: Map<String, Double>,
+        val instantSell: Map<String, Double>,
+        val buyOrder: Map<String, Double>,
+        val sellOffer: Map<String, Double>
+    )
+
+    internal fun parseBazaarDetailedJson(raw: String): ParsedBazaarMarket? = runCatching {
         val root = JsonParser.parseString(raw).asJsonObject
         if (root.get("success")?.asBoolean != true) return null
         val products = root.getAsJsonObject("products") ?: return null
-        val buyMap = HashMap<String, Double>()
-        val sellMap = HashMap<String, Double>()
+        val instBuyMap = HashMap<String, Double>()
+        val instSellMap = HashMap<String, Double>()
+        val buyOrderMap = HashMap<String, Double>()
+        val sellOfferMap = HashMap<String, Double>()
         for ((key, el) in products.entrySet()) {
-            val qs = el.asJsonObject.getAsJsonObject("quick_status") ?: continue
+            val prod = el.asJsonObject
+            val qs = prod.getAsJsonObject("quick_status") ?: continue
             val canon = TextUtils.canonicalSkyblockId(key)
-            val buy = qs.get("buyPrice")?.asDouble ?: 0.0
-            val sell = qs.get("sellPrice")?.asDouble ?: 0.0
-            if (buy > 0.0) buyMap[canon] = buy
-            if (sell > 0.0) sellMap[canon] = sell
+            val instBuy = qs.get("buyPrice")?.asDouble ?: 0.0
+            val instSell = qs.get("sellPrice")?.asDouble ?: 0.0
+            val topBuyOrder = prod.getAsJsonArray("buy_summary")
+                ?.takeIf { it.size() > 0 }
+                ?.get(0)?.asJsonObject?.get("pricePerUnit")?.asDouble
+                ?: instSell
+            val topSellOffer = prod.getAsJsonArray("sell_summary")
+                ?.takeIf { it.size() > 0 }
+                ?.get(0)?.asJsonObject?.get("pricePerUnit")?.asDouble
+                ?: instBuy
+            if (instBuy > 0.0) instBuyMap[canon] = instBuy
+            if (instSell > 0.0) instSellMap[canon] = instSell
+            if (topBuyOrder > 0.0) buyOrderMap[canon] = topBuyOrder
+            if (topSellOffer > 0.0) sellOfferMap[canon] = topSellOffer
         }
-        buyMap to sellMap
+        ParsedBazaarMarket(instBuyMap, instSellMap, buyOrderMap, sellOfferMap)
     }.getOrNull()
+
+    internal fun parseBazaarJson(raw: String): Pair<Map<String, Double>, Map<String, Double>>? =
+        parseBazaarDetailedJson(raw)?.let { it.instantBuy to it.instantSell }
 
     internal fun parseLbinJson(raw: String): Map<String, Double>? = runCatching {
         val obj = JsonParser.parseString(raw).asJsonObject
@@ -161,7 +195,13 @@ object SkyBlockPriceService {
         val canon = TextUtils.canonicalSkyblockId(skyblockId)
         val bzBuy = bazaarBuyPrices[canon]
         if (bzBuy != null && bzBuy > 0.0) {
-            return ItemPriceInfo(PriceSource.BAZAAR, bzBuy, bazaarSellPrices[canon])
+            return ItemPriceInfo(
+                source = PriceSource.BAZAAR,
+                unitPrice = bzBuy,
+                sellPrice = bazaarSellPrices[canon],
+                buyOrderPrice = bazaarBuyOrderPrices[canon],
+                sellOfferPrice = bazaarSellOfferPrices[canon]
+            )
         }
         val ah = lbinPrices[canon]
         if (ah != null && ah > 0.0) {

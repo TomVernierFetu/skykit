@@ -158,9 +158,11 @@ object SkyKitMod : ClientModInitializer {
                 var dragOffX = 0
                 var dragOffY = 0
                 ScreenEvents.afterExtract(screen).register { _, gui, mouseX, mouseY, _ ->
+                    storages.renderContainerHighlightOverlay(gui, mc, screen)
                     recipes.renderContainerHud(gui, mc, mouseX, mouseY)
                 }
                 ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
+                    storages.onContainerSlotClick(screen)
                     if (recipes.handleContainerHudClick(event.x(), event.y())) {
                         AbstractWidget.playButtonClickSound(mc.soundManager)
                         return@register false
@@ -203,10 +205,12 @@ object SkyKitMod : ClientModInitializer {
             CrystalHollowsChestHelper.onWorldJoin()
             SkyBlockInfoService.refreshMayorIfNeeded()
             SkyBlockPriceService.refreshIfNeeded()
-            AutoUpdater.consumePendingNotification()?.let { ver ->
-                mc.gui.hud.chat.addClientSystemMessage(
-                    Component.literal("§b[SkyKit]§f Update $ver downloaded! Active on next launch.")
-                )
+            if (SkyKitConfig.data.notifyUpdatesInChat) {
+                AutoUpdater.consumePendingNotification()?.let { ver ->
+                    mc.gui.hud.chat.addClientSystemMessage(
+                        Component.literal("§b[SkyKit] §fUpdate $ver downloaded! Active on next launch.")
+                    )
+                }
             }
         }
 
@@ -250,8 +254,15 @@ object SkyKitMod : ClientModInitializer {
                         .then(
                             ClientCommands.literal("reload")
                                 .executes { ctx ->
-                                    recipes.loadRecipesAsync(forceReload = true)
-                                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Refreshing & checking NEU recipe updates..."))
+                                    ctx.source.sendFeedback(Component.literal("§b[SkyKit] §fRefreshing & checking NEU recipe updates..."))
+                                    recipes.loadRecipesAsync(forceReload = true) { detail ->
+                                        val mc = Minecraft.getInstance()
+                                        mc.execute {
+                                            mc.gui.hud.chat.addClientSystemMessage(
+                                                Component.literal("§b[SkyKit] §fNEU Recipes: §a$detail")
+                                            )
+                                        }
+                                    }
                                     1
                                 }
                         )
@@ -311,7 +322,8 @@ object SkyKitMod : ClientModInitializer {
                 )
                 .then(ClientCommands.literal("clearfind").executes { ctx ->
                     islandChests.clearFindHighlights()
-                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Waypoints cleared."))
+                    storages.clearStorageHighlight()
+                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Waypoints and storage highlights cleared."))
                     1
                 })
                 .then(ClientCommands.literal("clearchests").executes { ctx ->

@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 data class SkyKitConfigData(
-    var schemaVersion: Int = 1,
+    var schemaVersion: Int = 2,
     // Modules Tracker & Storage
     var trackerEnabled: Boolean = true,
     var pollIntervalSeconds: Int = 2,
@@ -18,11 +18,16 @@ data class SkyKitConfigData(
     var trackIslandChests: Boolean = true,
     var trackStorages: Boolean = true,
     var highlightFoundChests: Boolean = true,
+    var highlightStorageSlots: Boolean = true,
+    var highlightStorageOverview: Boolean = true,
     var showRecipeHud: Boolean = true,
     var recipeHudInInventoryOnly: Boolean = true,
     var hideRecipeHudInDungeon: Boolean = true,
     var hideRecipeHudOutsideSkyblock: Boolean = true,
     var notifyRecipeMaterials: Boolean = true,
+    var notifyCraftReady: Boolean = true,
+    var notifyUpdatesInChat: Boolean = true,
+    var notifyRepoRefreshInChat: Boolean = true,
     var recipeHudX: Int = -1,
     var recipeHudY: Int = 8,
     // Module QoL
@@ -96,8 +101,9 @@ object SkyKitConfig {
     @Suppress("USELESS_ELVIS")
     internal fun sanitize(loaded: SkyKitConfigData): SkyKitConfigData {
         val channel: String? = loaded.updateChannel
+        val isLegacyV1 = loaded.schemaVersion < 2
         return SkyKitConfigData(
-            schemaVersion = 1,
+            schemaVersion = 2,
             trackerEnabled = loaded.trackerEnabled,
             pollIntervalSeconds = loaded.pollIntervalSeconds.coerceIn(1, 10),
             trackInventory = loaded.trackInventory,
@@ -106,11 +112,16 @@ object SkyKitConfig {
             trackIslandChests = loaded.trackIslandChests,
             trackStorages = loaded.trackStorages,
             highlightFoundChests = loaded.highlightFoundChests,
+            highlightStorageSlots = if (isLegacyV1) true else loaded.highlightStorageSlots,
+            highlightStorageOverview = if (isLegacyV1) true else loaded.highlightStorageOverview,
             showRecipeHud = loaded.showRecipeHud,
             recipeHudInInventoryOnly = loaded.recipeHudInInventoryOnly,
             hideRecipeHudInDungeon = loaded.hideRecipeHudInDungeon,
             hideRecipeHudOutsideSkyblock = loaded.hideRecipeHudOutsideSkyblock,
             notifyRecipeMaterials = loaded.notifyRecipeMaterials,
+            notifyCraftReady = if (isLegacyV1) true else loaded.notifyCraftReady,
+            notifyUpdatesInChat = if (isLegacyV1) true else loaded.notifyUpdatesInChat,
+            notifyRepoRefreshInChat = if (isLegacyV1) true else loaded.notifyRepoRefreshInChat,
             recipeHudX = loaded.recipeHudX.coerceIn(-1, 4096),
             recipeHudY = loaded.recipeHudY.coerceIn(0, 4096),
             qolEnabled = loaded.qolEnabled,
@@ -161,11 +172,16 @@ object SkyKitConfig {
         data.trackIslandChests = true
         data.trackStorages = true
         data.highlightFoundChests = true
+        data.highlightStorageSlots = true
+        data.highlightStorageOverview = true
         data.showRecipeHud = true
         data.recipeHudInInventoryOnly = true
         data.hideRecipeHudInDungeon = true
         data.hideRecipeHudOutsideSkyblock = true
         data.notifyRecipeMaterials = true
+        data.notifyCraftReady = true
+        data.notifyUpdatesInChat = true
+        data.notifyRepoRefreshInChat = true
         data.recipeHudX = -1
         data.recipeHudY = 8
         save()

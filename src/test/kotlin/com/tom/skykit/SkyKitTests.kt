@@ -188,13 +188,35 @@ class SkyKitTests {
         assertTrue(initAlerts.isEmpty())
 
         // Coal deja pret ne doit pas re-notifier, Diamond passe de 2/5 -> 5/5 donc notification materiau + craft pret!
-        val doneAlerts = tracker.evaluateProgressNotifications(planWith(10, 5))
+        val doneAlerts = tracker.evaluateProgressNotifications(planWith(10, 5), notifyMaterials = true, notifyCraft = true)
         assertEquals(2, doneAlerts.size)
         assertTrue(doneAlerts[0].contains("Diamond"))
         assertTrue(doneAlerts[1].contains("Craft ready"))
 
         // Tick suivant sans changement: 0 spam
-        assertTrue(tracker.evaluateProgressNotifications(planWith(10, 5)).isEmpty())
+        assertTrue(tracker.evaluateProgressNotifications(planWith(10, 5), notifyMaterials = true, notifyCraft = true).isEmpty())
+
+        // Deux recettes partageant COAL: 1 seul message Material farmed par tick
+        Files.writeString(
+            itemsDir.resolve("OTHER_COAL_ITEM.json"),
+            """{"internalname":"OTHER_COAL_ITEM","displayname":"§fOther Coal","itemid":"minecraft:paper","recipe":{"A1":"COAL:4"}}"""
+        )
+        tracker.loadFromDirectory(itemsDir)
+        val rA = tracker.recipeFor("TEST_ITEM")!!
+        val rB = tracker.recipeFor("OTHER_COAL_ITEM")!!
+        val initMulti = tracker.evaluateMultiProgressNotifications(
+            listOf(tracker.buildCraftPlan(rA, 1, emptyList()), tracker.buildCraftPlan(rB, 1, emptyList())),
+            notifyMaterials = true,
+            notifyCraft = true
+        )
+        assertTrue(initMulti.isEmpty())
+        val coalCat = listOf(UnifiedStorageItem("COAL", "COAL", "Coal", "", 10, emptyList(), emptyList(), emptyList()))
+        val multiDone = tracker.evaluateMultiProgressNotifications(
+            listOf(tracker.buildCraftPlan(rA, 1, coalCat), tracker.buildCraftPlan(rB, 1, coalCat)),
+            notifyMaterials = true,
+            notifyCraft = true
+        )
+        assertEquals(1, multiDone.count { it.contains("Material farmed") && it.contains("Coal") })
         writer.shutdown()
     }
 
@@ -258,17 +280,27 @@ class SkyKitTests {
         assertEquals("Acacia Log", acaciaNode.displayName)
         assertEquals(4L, acaciaNode.totalStockCount)
 
-        // Multi-pin jusqu'a 3 max
+        // Completion percentage: 10 + 1 needed = 11 units total; 4 LOG_2 present -> 36%
+        assertEquals(36, minionPlan.completionPercent)
+
+        // Multi-pin jusqu'a 10 max dont 3 max actifs dans le HUD + remplacement au choix
         assertTrue(tracker.togglePin("RECIPE_A", 2))
         assertTrue(tracker.togglePin("RECIPE_B", 3))
         assertTrue(tracker.togglePin("RECIPE_C", 1))
         assertEquals(3, tracker.pinnedList().size)
-        assertFalse(tracker.togglePin("RECIPE_D", 1))
-        assertNotNull(tracker.currentPinNotice())
-        assertEquals(3, tracker.pinnedList().size)
+        assertEquals(3, tracker.hudPinnedList().size)
+        assertTrue(tracker.togglePin("RECIPE_D", 1))
+        assertEquals(4, tracker.pinnedList().size)
+        assertEquals(3, tracker.hudPinnedList().size)
+        assertFalse(tracker.isInHud("RECIPE_D"))
+        assertEquals(HudToggleResult.HUD_FULL, tracker.toggleHudVisibility("RECIPE_D"))
+        assertTrue(tracker.replaceHudPin("RECIPE_A", "RECIPE_D"))
+        assertTrue(tracker.isInHud("RECIPE_D"))
+        assertFalse(tracker.isInHud("RECIPE_A"))
+        assertEquals(3, tracker.hudPinnedList().size)
 
         assertTrue(tracker.unpin("RECIPE_A"))
-        assertEquals(2, tracker.pinnedList().size)
+        assertEquals(3, tracker.pinnedList().size)
         assertEquals(3, tracker.pinnedAmountFor("RECIPE_B"))
 
         // HUD tree expand/collapse (sous-etapes repliees par defaut, puis depliees sur demande)
@@ -368,11 +400,39 @@ class SkyKitTests {
             storages.stripForgeStatusLore(listOf("Currently making: Refined Tungsten", "Time Remaining: Completed!", "Click to claim!"))
         )
 
-        // Price parsing & formatting tests
-        val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2}},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
+        // Price parsing & formatting tests (including 4 Bazaar order/instant prices)
+        val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2},"buy_summary":[{"pricePerUnit":1.4}],"sell_summary":[{"pricePerUnit":11.8}]},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
         val bzParsed = SkyBlockPriceService.parseBazaarJson(bzSample)!!
         assertEquals(12.5, bzParsed.first["LOG_2-1"])
         assertEquals(1220.0, bzParsed.second["ENCHANTED_DIAMOND"])
+        val bzDetailed = SkyBlockPriceService.parseBazaarDetailedJson(bzSample)!!
+        assertEquals(1.4, bzDetailed.buyOrder["LOG_2-1"])
+        assertEquals(11.8, bzDetailed.sellOffer["LOG_2-1"])
+
+        // Storage highlight target matching & legacy config migration
+        val hlItem = UnifiedStorageItem(
+            "REFINED_TUNGSTEN",
+            "REFINED_TUNGSTEN",
+            "Refined Tungsten",
+            "minecraft:iron_ingot",
+            2,
+            emptyList(),
+            listOf(StorageSourceRef(StorageCategory.ENDER_CHEST, "EC 2", "2 slots", 2, openCommand = "ec 2")),
+            emptyList()
+        )
+        val hlTarget = storages.highlightItemInStorage(hlItem)!!
+        assertTrue(storages.isOverviewSlotHighlighted("Ender Chest Page 2", hlTarget))
+        assertFalse(storages.isOverviewSlotHighlighted("Ender Chest Page 3", hlTarget))
+        assertTrue(storages.isContainerItemHighlighted("Refined Tungsten", "REFINED_TUNGSTEN", hlTarget))
+        assertFalse(storages.isContainerItemHighlighted("Coal", "COAL", hlTarget))
+
+        val migrated = SkyKitConfig.parse("""{"schemaVersion":1,"trackerEnabled":true}""")!!
+        assertEquals(2, migrated.schemaVersion)
+        assertTrue(migrated.highlightStorageSlots)
+        assertTrue(migrated.highlightStorageOverview)
+        assertTrue(migrated.notifyCraftReady)
+        assertTrue(migrated.notifyUpdatesInChat)
+        assertTrue(migrated.notifyRepoRefreshInChat)
 
         val lbinParsed = SkyBlockPriceService.parseLbinJson("""{"MITHRIL_DRILL_2":19000000.0,"TITANIUM_DRILL_4":450000000.0}""")!!
         assertEquals(19_000_000.0, lbinParsed["MITHRIL_DRILL_2"])

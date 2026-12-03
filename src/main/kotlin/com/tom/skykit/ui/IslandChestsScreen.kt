@@ -32,7 +32,7 @@ class IslandChestsScreen(
 
     companion object {
         private var savedSourceFilter = StorageFilterGroup.ALL
-        private var savedSortMode = SortMode.QUANTITY_DESC
+        private var savedSortMode = SortMode.NAME_ASC
         private var savedSearchQuery = ""
         private var savedSelectedKey: String? = null
         private var savedGridScroll = 0
@@ -105,6 +105,9 @@ class IslandChestsScreen(
     private val highlightHitboxes = ArrayList<HighlightHitbox>()
     private val openCmdHitboxes = ArrayList<OpenCmdHitbox>()
     private val slotHitboxes = ArrayList<SlotHitbox>()
+    private var lastSelectedItem: UnifiedStorageItem? = null
+    private var storageHighlightBtnBounds: IntArray? = null
+    private var storageHighlightTargetItem: UnifiedStorageItem? = null
 
     private val panelW get() = (width * 0.86f).roundToInt().coerceIn(min(width - 14, 340), min(width - 16, 760))
     private val panelH get() = (height * 0.80f).roundToInt().coerceIn(min(height - 34, 180), min(height - 44, 460))
@@ -470,30 +473,105 @@ class IslandChestsScreen(
         graphics.text(font, trimText(countSummary, nameMaxW), nameX, dy + 17, 0xFFAEC0D8.toInt())
 
         var listTop = dy + 31
+        val stackUnit = icon.maxStackSize.coerceIn(1, 64)
         SkyBlockPriceService.priceFor(selected.skyblockId)?.let { price ->
-            val shown = if (sourceFilter == StorageFilterGroup.ALL) selected.totalCount else filteredCnt
-            val totalVal = price.unitPrice * shown.coerceAtLeast(1)
-            val sellBit = price.sellPrice?.takeIf { it > 0.0 }?.let { " §8(Sell ${SkyBlockPriceService.formatCoins(it)})" } ?: ""
-            val priceLine = "§6Price: §e${SkyBlockPriceService.formatCoins(price.unitPrice)} §7(${price.source.tag})$sellBit §8| §aVal: §6${SkyBlockPriceService.formatCoins(totalVal)}"
-            graphics.text(font, trimText(priceLine, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
-            listTop = dy + 40
+            val shown = (if (sourceFilter == StorageFilterGroup.ALL) selected.totalCount else filteredCnt).coerceAtLeast(1)
+            if (price.source == PriceSource.BAZAAR) {
+                val instBuy = SkyBlockPriceService.formatCoins(price.unitPrice)
+                val buyOrd = SkyBlockPriceService.formatCoins(price.effectiveBuyOrder)
+                val sellOff = SkyBlockPriceService.formatCoins(price.effectiveSellOffer)
+                val instSell = SkyBlockPriceService.formatCoins(price.sellPrice ?: price.effectiveBuyOrder)
+                val line1 = "§6InstBuy: §e$instBuy §7(Order $buyOrd) §8| §aSellOff: §e$sellOff §7(Inst $instSell)"
+                val totBuy = SkyBlockPriceService.formatCoins(price.unitPrice * shown)
+                val totSell = SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * shown)
+                val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
+                val line2 = "§6Total (x${formatNum(shown)}): §e$totBuy §7/ §a$totSell$stackBit"
+                graphics.text(font, trimText(line1, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
+                graphics.text(font, trimText(line2, innerW), padX, dy + 38, 0xFFFFFFFF.toInt())
+                listTop = dy + 50
+            } else {
+                val unitStr = SkyBlockPriceService.formatCoins(price.unitPrice)
+                val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
+                val totStr = SkyBlockPriceService.formatCoins(price.unitPrice * shown)
+                val priceLine = "§6${price.source.tag}: §e$unitStr$stackBit §8| §aTotal: §6$totStr"
+                graphics.text(font, trimText(priceLine, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
+                listTop = dy + 40
+            }
         }
-        if (selected.islandChestKeys.isNotEmpty()) {
+        lastSelectedItem = selected
+        storageHighlightBtnBounds = null
+        storageHighlightTargetItem = null
+
+        val hasChestWp = selected.islandChestKeys.isNotEmpty()
+        val hasPlayerStorageHl = storages.canHighlightInPlayerStorage(selected)
+        if (hasChestWp || hasPlayerStorageHl) {
             val allBtnH = 17
-            val allBtnHovered = mouseX in padX until (padX + innerW) && mouseY in listTop until (listTop + allBtnH)
-            drawBevelBox(
-                graphics, padX, listTop, innerW, allBtnH,
-                if (allBtnHovered) 0xFF225160.toInt() else 0xFF183844.toInt(),
-                0xFF00D0E8.toInt()
-            )
-            graphics.centeredText(
-                font,
-                trimText("Waypoint All (${selected.islandChestKeys.size})", innerW - 8),
-                padX + innerW / 2,
-                listTop + 4,
-                0xFFD4FAFF.toInt()
-            )
-            highlightHitboxes.add(HighlightHitbox(selected.islandChestKeys, selected.name, padX, listTop, innerW, allBtnH))
+            if (hasChestWp && hasPlayerStorageHl) {
+                val halfW = (innerW - 4) / 2
+                val wpHovered = mouseX in padX until (padX + halfW) && mouseY in listTop until (listTop + allBtnH)
+                drawBevelBox(
+                    graphics, padX, listTop, halfW, allBtnH,
+                    if (wpHovered) 0xFF225160.toInt() else 0xFF183844.toInt(),
+                    0xFF00D0E8.toInt()
+                )
+                graphics.centeredText(
+                    font,
+                    trimText("Chest WP (${selected.islandChestKeys.size})", halfW - 6),
+                    padX + halfW / 2,
+                    listTop + 4,
+                    0xFFD4FAFF.toInt()
+                )
+                highlightHitboxes.add(HighlightHitbox(selected.islandChestKeys, selected.name, padX, listTop, halfW, allBtnH))
+
+                val hlX = padX + halfW + 4
+                val hlW = innerW - halfW - 4
+                val hlHovered = mouseX in hlX until (hlX + hlW) && mouseY in listTop until (listTop + allBtnH)
+                drawBevelBox(
+                    graphics, hlX, listTop, hlW, allBtnH,
+                    if (hlHovered) 0xFF24425E.toInt() else 0xFF192E42.toInt(),
+                    0xFF4CC9F0.toInt()
+                )
+                graphics.centeredText(
+                    font,
+                    trimText("Highlight EC/BP", hlW - 6),
+                    hlX + hlW / 2,
+                    listTop + 4,
+                    0xFFE0F7FF.toInt()
+                )
+                storageHighlightBtnBounds = intArrayOf(hlX, listTop, hlW, allBtnH)
+                storageHighlightTargetItem = selected
+            } else if (hasChestWp) {
+                val allBtnHovered = mouseX in padX until (padX + innerW) && mouseY in listTop until (listTop + allBtnH)
+                drawBevelBox(
+                    graphics, padX, listTop, innerW, allBtnH,
+                    if (allBtnHovered) 0xFF225160.toInt() else 0xFF183844.toInt(),
+                    0xFF00D0E8.toInt()
+                )
+                graphics.centeredText(
+                    font,
+                    trimText("Waypoint All (${selected.islandChestKeys.size})", innerW - 8),
+                    padX + innerW / 2,
+                    listTop + 4,
+                    0xFFD4FAFF.toInt()
+                )
+                highlightHitboxes.add(HighlightHitbox(selected.islandChestKeys, selected.name, padX, listTop, innerW, allBtnH))
+            } else {
+                val hlHovered = mouseX in padX until (padX + innerW) && mouseY in listTop until (listTop + allBtnH)
+                drawBevelBox(
+                    graphics, padX, listTop, innerW, allBtnH,
+                    if (hlHovered) 0xFF24425E.toInt() else 0xFF192E42.toInt(),
+                    0xFF4CC9F0.toInt()
+                )
+                graphics.centeredText(
+                    font,
+                    trimText("Highlight in EC / Backpacks", innerW - 8),
+                    padX + innerW / 2,
+                    listTop + 4,
+                    0xFFE0F7FF.toInt()
+                )
+                storageHighlightBtnBounds = intArrayOf(padX, listTop, innerW, allBtnH)
+                storageHighlightTargetItem = selected
+            }
             listTop += allBtnH + 5
         }
 
@@ -632,14 +710,24 @@ class IslandChestsScreen(
         lines.add(Component.literal(totalLine))
         SkyBlockPriceService.priceFor(item.skyblockId)?.let { price ->
             val qty = (if (sourceFilter == StorageFilterGroup.ALL) item.totalCount else shownCount).coerceAtLeast(1)
-            val stackVal = price.unitPrice * qty
-            val label = when (price.source) {
-                PriceSource.BAZAAR -> "BZ Buy ${SkyBlockPriceService.formatCoins(price.unitPrice)}" +
-                    (price.sellPrice?.takeIf { it > 0.0 }?.let { " / Sell ${SkyBlockPriceService.formatCoins(it)}" } ?: "")
-                PriceSource.AH -> "AH LBIN ${SkyBlockPriceService.formatCoins(price.unitPrice)}"
-                PriceSource.NPC -> "NPC Sell ${SkyBlockPriceService.formatCoins(price.unitPrice)}"
+            val stackUnit = stack.maxStackSize.coerceIn(1, 64)
+            if (price.source == PriceSource.BAZAAR) {
+                val instBuy = SkyBlockPriceService.formatCoins(price.unitPrice)
+                val buyOrd = SkyBlockPriceService.formatCoins(price.effectiveBuyOrder)
+                val sellOff = SkyBlockPriceService.formatCoins(price.effectiveSellOffer)
+                val instSell = SkyBlockPriceService.formatCoins(price.sellPrice ?: price.effectiveBuyOrder)
+                lines.add(Component.literal("§6BZ Buy: §e$instBuy Instant §7/ §e$buyOrd Order"))
+                lines.add(Component.literal("§aBZ Sell: §e$sellOff Offer §7/ §e$instSell Instant"))
+                if (stackUnit > 1) {
+                    lines.add(Component.literal("§7Stack (x$stackUnit): §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)} Buy §7/ §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * stackUnit)} Sell"))
+                }
+                lines.add(Component.literal("§6Total (x${formatNum(qty)}): §e${SkyBlockPriceService.formatCoins(price.unitPrice * qty)} Buy §7/ §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * qty)} Sell"))
+            } else {
+                val unitStr = SkyBlockPriceService.formatCoins(price.unitPrice)
+                val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
+                val totalVal = SkyBlockPriceService.formatCoins(price.unitPrice * qty)
+                lines.add(Component.literal("§6${price.source.tag}: §e$unitStr$stackBit §8| §aTotal: §6$totalVal coins"))
             }
-            lines.add(Component.literal("§6Price: §e$label §8| §aStack: §6${SkyBlockPriceService.formatCoins(stackVal)} coins"))
         }
         item.sources.take(5).forEach { src ->
             lines.add(Component.literal("  ${src.category.badgeColor}[${src.sourceLabel}] §7x${formatNum(src.count)}"))
@@ -690,10 +778,26 @@ class IslandChestsScreen(
             }
         }
 
+        storageHighlightBtnBounds?.let { b ->
+            if (mx in b[0].toDouble()..(b[0] + b[2]).toDouble() && my in b[1].toDouble()..(b[1] + b[3]).toDouble()) {
+                storageHighlightTargetItem?.let { item ->
+                    storages.highlightItemInStorage(item)
+                    minecraft.gui.hud.chat.addClientSystemMessage(
+                        Component.literal("§b[SkyKit]§f Highlighting §e${item.name} §fin /storage, EC & Backpacks for 35s.")
+                    )
+                }
+                persistSessionState()
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                minecraft.gui.setScreen(null)
+                return true
+            }
+        }
+
         for (cmdBox in openCmdHitboxes) {
             if (mx in cmdBox.x.toDouble()..(cmdBox.x + cmdBox.w).toDouble() &&
                 my in cmdBox.y.toDouble()..(cmdBox.y + cmdBox.h).toDouble()
             ) {
+                lastSelectedItem?.let { storages.highlightItemInStorage(it) }
                 persistSessionState()
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 minecraft.gui.setScreen(null)
