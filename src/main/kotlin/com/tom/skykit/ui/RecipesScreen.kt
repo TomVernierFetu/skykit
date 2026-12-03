@@ -139,6 +139,9 @@ class RecipesScreen(
     private var catalogCache: List<UnifiedStorageItem> = emptyList()
     private var cachedFilterKey = ""
     private var cachedFilteredRecipes: List<SkyblockRecipe> = emptyList()
+    private var cachedNodesKey = ""
+    private var cachedShownNodes: List<CraftPlanNode> = emptyList()
+    private var foldRevision = 0
     private var cachedPlan: CraftPlan? = null
     private var cachedPlanKey = ""
 
@@ -611,7 +614,12 @@ class RecipesScreen(
 
         var curY = listTop + 4 - planScrollOffset
         val rowH = 26
-        val shownNodes = filterVisibleTreeNodes(plan.nodes, collapsedPaths, hideReady)
+        val nodesKey = "$cachedPlanKey:$hideReady:$foldRevision"
+        if (nodesKey != cachedNodesKey) {
+            cachedNodesKey = nodesKey
+            cachedShownNodes = filterVisibleTreeNodes(plan.nodes, collapsedPaths, hideReady)
+        }
+        val shownNodes = cachedShownNodes
         val totalH = shownNodes.size * (rowH + 3)
         planMaxScroll = max(0, totalH - (listHeight - 8))
         if (planScrollOffset > planMaxScroll) planScrollOffset = planMaxScroll
@@ -722,9 +730,9 @@ class RecipesScreen(
         val barH = max(18, (trackH.toFloat() / totalH.toFloat() * trackH).roundToInt()).coerceAtMost(trackH)
         val barY = trackY + ((scroll.toFloat() / maxVal.toFloat()) * (trackH - barH)).roundToInt()
         val active = draggingScrollSide == side ||
-            (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
-        graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF23242C.toInt())
-        graphics.fill(barX, barY, barX + 3, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
+            (mouseX in (barX - 5)..(barX + 8) && mouseY in trackY..(trackY + trackH))
+        graphics.fill(barX, trackY, barX + 4, trackY + trackH, 0xFF23242C.toInt())
+        graphics.fill(barX, barY, barX + 4, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
         val bounds = intArrayOf(barX, trackY, trackH, barY, barH, maxVal)
         if (side == 1) leftSbBounds = bounds else rightSbBounds = bounds
     }
@@ -736,10 +744,11 @@ class RecipesScreen(
         val trackH = bounds[2]
         val thumbY = bounds[3]
         val thumbH = bounds[4]
-        if (mx !in (barX - 4).toDouble()..(barX + 7).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
+        if (mx !in (barX - 5).toDouble()..(barX + 8).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
             return false
         }
         draggingScrollSide = side
+        isDragging = true
         if (my in thumbY.toDouble()..(thumbY + thumbH).toDouble()) {
             scrollDragGrabY = my - thumbY
         } else {
@@ -894,6 +903,7 @@ class RecipesScreen(
                 } else {
                     for (n in expandables) collapsedPaths.add(n.nodePath)
                 }
+                foldRevision++
                 planScrollOffset = 0
                 persistState()
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
@@ -922,6 +932,7 @@ class RecipesScreen(
             if (mx in fold.x.toDouble()..(fold.x + fold.w).toDouble() && my in fold.y.toDouble()..(fold.y + fold.h).toDouble()) {
                 if (fold.nodePath in collapsedPaths) collapsedPaths.remove(fold.nodePath)
                 else collapsedPaths.add(fold.nodePath)
+                foldRevision++
                 persistState()
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 return true
@@ -935,6 +946,7 @@ class RecipesScreen(
                 planScrollOffset = 0
                 cachedPlan = null
                 collapsedPaths.clear()
+                foldRevision++
                 persistState()
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 return true
@@ -955,6 +967,7 @@ class RecipesScreen(
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
         if (draggingScrollSide != 0) {
             draggingScrollSide = 0
+            isDragging = false
             persistState()
             return true
         }

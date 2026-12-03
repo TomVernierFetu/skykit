@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity
 import net.minecraft.world.level.block.state.properties.ChestType
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
 data class IslandChestEntry(
@@ -161,9 +162,15 @@ class IslandChestTracker(
     var scanModeEnabled: Boolean = false
         private set
 
+    @Volatile
+    var dataRevision: Int = 0
+        private set
+
     private var loadedIslandChests: List<ResolvedChest> = emptyList()
+    private var lastLoadedChestScanMs: Long = 0L
     private var chunkScanCooldown = 0
     private var pruneCooldown = 0
+    private val groupedChestCache = ConcurrentHashMap<String, List<GroupedChestItem>>()
 
     internal var highlightedFindKeys: Set<String> = emptySet()
         private set
@@ -175,7 +182,9 @@ class IslandChestTracker(
         val loaded = writer.loadIslandChests() ?: return
         chests.clear()
         chests.putAll(loaded.chests)
+        groupedChestCache.clear()
         latestSnapshot = buildSnapshot(loaded.playerName)
+        dataRevision++
         if (latestSnapshot.totalsByItem.size != loaded.totalsByItem.size ||
             loaded.totalsByItem.firstOrNull()?.groupKey.isNullOrEmpty()
         ) {
@@ -313,8 +322,10 @@ class IslandChestTracker(
 
     fun clearCache() {
         chests.clear()
+        groupedChestCache.clear()
         val playerName = Minecraft.getInstance().player?.gameProfile?.name ?: ""
         latestSnapshot = IslandChestsSnapshot(updatedAtMs = System.currentTimeMillis(), playerName = playerName)
+        dataRevision++
         writer.submitIslandChests(latestSnapshot, force = true)
         clearFindHighlights()
     }
@@ -323,7 +334,11 @@ class IslandChestTracker(
 
     fun countMissingNearbyChests(mc: Minecraft): Int {
         if (!collector.isOnPrivateIsland(mc)) return 0
-        refreshLoadedIslandChests(mc)
+        val now = System.currentTimeMillis()
+        if (now - lastLoadedChestScanMs > 5000L) {
+            lastLoadedChestScanMs = now
+            refreshLoadedIslandChests(mc)
+        }
         return loadedIslandChests.count { !chests.containsKey(it.key) }
     }
 
@@ -346,7 +361,7 @@ class IslandChestTracker(
             if (stack.isEmpty) continue
             val name = TextUtils.clean(stack.hoverName.string)
             if (name.isEmpty() || name == " ") continue
-            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
+            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 40) ?: continue
             if (summary.name == " ") continue
             val (groupKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
             TextUtils.IconCache.record(groupKey, stack, writer)
@@ -466,6 +481,7 @@ class IslandChestTracker(
     }
 
     fun groupItemsInChest(chest: IslandChestEntry): List<GroupedChestItem> {
+        groupedChestCache[chest.key]?.let { return it }
         val grouped = LinkedHashMap<String, MutableList<ItemSummary>>()
         val names = LinkedHashMap<String, String>()
         for (item in chest.items) {
@@ -485,6 +501,7 @@ class IslandChestTracker(
                 mcItemId = first.mcItemId
             )
         }.sortedWith(compareByDescending<GroupedChestItem> { it.totalCount }.thenBy { it.name.lowercase() })
+            .also { groupedChestCache[chest.key] = it }
     }
 
     private fun buildSnapshot(playerName: String): IslandChestsSnapshot {
@@ -541,7 +558,9 @@ class IslandChestTracker(
     }
 
     private fun rebuildAndSave(playerName: String) {
+        groupedChestCache.clear()
         latestSnapshot = buildSnapshot(playerName)
+        dataRevision++
         writer.submitIslandChests(latestSnapshot)
     }
 

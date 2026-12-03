@@ -1,11 +1,15 @@
 package com.tom.skykit
 
 import com.google.common.collect.ImmutableMultimap
+import com.google.gson.JsonArray
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import com.mojang.authlib.GameProfile
 import com.mojang.authlib.properties.Property
 import com.mojang.authlib.properties.PropertyMap
 import com.mojang.serialization.JsonOps
+import net.minecraft.client.Minecraft
 import net.minecraft.core.RegistryAccess
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
@@ -35,8 +39,10 @@ data class NeuVisualTemplate(
 
 object TextUtils {
     private val colorCodeRegex = Regex("§.")
+    private val petLevelPrefixRegex = Regex("""^\[?lvl\s*\d+\]?\s*""", RegexOption.IGNORE_CASE)
+    private val petSymbolCleanRegex = Regex("""[^a-zA-Z0-9\s]""")
     private val nbtModelRegex = Regex("""ItemModel\s*:\s*"([^"]+)"""")
-    private val nbtSkullValRegex = Regex("""Value\s*:\s*"([A-Za-z0-9+/=]+)"""")
+    private val nbtSkullValRegex = Regex("""Value\s*:\s*"([A-Za-z0-9+/=_-]+)"""")
     private val nbtSkullIdRegex = Regex("""SkullOwner\s*:\s*\{[^}]*?Id\s*:\s*"([0-9a-fA-F-]+)"""")
     private val nbtSkullSigRegex = Regex("""Signature\s*:\s*"([^"]+)"""")
     private val nbtColorRegex = Regex("""color\s*:\s*(-?\d+)""")
@@ -197,21 +203,121 @@ object TextUtils {
             .createSerializationContext(JsonOps.INSTANCE)
     }
 
+    private val dynamicRegistryComponentKeys = setOf(
+        "minecraft:enchantments",
+        "minecraft:stored_enchantments",
+        "minecraft:trim",
+        "minecraft:banner_patterns",
+        "minecraft:jukebox_playable",
+        "minecraft:instrument",
+        "minecraft:painting_variant",
+        "minecraft:damage_type"
+    )
+
+    private fun activeRegOps() = runCatching {
+        Minecraft.getInstance().level?.registryAccess()?.createSerializationContext(JsonOps.INSTANCE)
+    }.getOrNull() ?: staticRegOps
+
+    private fun buildVisualSafeCopy(stack: ItemStack): ItemStack {
+        val copy = ItemStack(stack.item)
+        stack.get(DataComponents.ITEM_MODEL)?.let { copy.set(DataComponents.ITEM_MODEL, it) }
+        stack.get(DataComponents.PROFILE)?.let { copy.set(DataComponents.PROFILE, it) }
+        stack.get(DataComponents.DYED_COLOR)?.let { copy.set(DataComponents.DYED_COLOR, it) }
+        stack.get(DataComponents.CUSTOM_NAME)?.let { copy.set(DataComponents.CUSTOM_NAME, it) }
+        stack.get(DataComponents.LORE)?.let { copy.set(DataComponents.LORE, it) }
+        stack.get(DataComponents.CUSTOM_DATA)?.let { copy.set(DataComponents.CUSTOM_DATA, it) }
+        stack.get(DataComponents.MAX_STACK_SIZE)?.let { copy.set(DataComponents.MAX_STACK_SIZE, it) }
+        val hasGlint = stack.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE) == true ||
+            stack.has(DataComponents.ENCHANTMENTS) ||
+            stack.has(DataComponents.STORED_ENCHANTMENTS)
+        if (hasGlint) copy.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true)
+        return copy
+    }
+
+    internal fun stripDynamicComponents(src: JsonObject): JsonObject {
+        val copy = src.deepCopy()
+        copy.addProperty("count", 1)
+        val comps = copy.getAsJsonObject("components")
+        if (comps != null) {
+            var hadEnch = false
+            for (k in dynamicRegistryComponentKeys) {
+                if (comps.remove(k) != null && (k == "minecraft:enchantments" || k == "minecraft:stored_enchantments")) {
+                    hadEnch = true
+                }
+            }
+            if (hadEnch && !comps.has("minecraft:enchantment_glint_override")) {
+                comps.addProperty("minecraft:enchantment_glint_override", true)
+            }
+        }
+        return copy
+    }
+
     fun serializeIconStack(stack: ItemStack): JsonElement? = runCatching {
         if (stack.isEmpty) return null
+        val ops = activeRegOps()
         val copy = stack.copyWithCount(1)
-        ItemStack.CODEC.encodeStart(staticRegOps, copy).result().orElse(null)
+        val full = ItemStack.CODEC.encodeStart(ops, copy).result().orElse(null)
+        if (full != null) return full
+        ItemStack.CODEC.encodeStart(ops, buildVisualSafeCopy(copy)).result().orElse(null)
     }.getOrNull()
 
     fun deserializeIconStack(el: JsonElement?): ItemStack? = runCatching {
         if (el == null || el.isJsonNull) return null
+        val ops = activeRegOps()
         if (el.isJsonObject) {
             val copy = el.asJsonObject.deepCopy()
             copy.addProperty("count", 1)
-            return ItemStack.CODEC.parse(staticRegOps, copy).result().orElse(null)
+            ItemStack.CODEC.parse(ops, copy).result().orElse(null)?.let { return it }
+            val safe = stripDynamicComponents(el.asJsonObject)
+            ItemStack.CODEC.parse(ops, safe).result().orElse(null)?.let { return it }
+            return buildManualFallbackFromJson(safe)
         }
-        ItemStack.CODEC.parse(staticRegOps, el).result().orElse(null)
+        ItemStack.CODEC.parse(ops, el).result().orElse(null)
     }.getOrNull()
+
+    private fun buildManualFallbackFromJson(obj: JsonObject): ItemStack? {
+        val idStr = obj.get("id")?.takeIf { it.isJsonPrimitive }?.asString ?: return null
+        val item = Identifier.tryParse(normalizeLegacyItemId(idStr))?.let { BuiltInRegistries.ITEM.getValue(it) }
+            ?.takeIf { it != Items.AIR } ?: return null
+        val stack = ItemStack(item)
+        val comps = obj.getAsJsonObject("components") ?: return stack
+        comps.get("minecraft:item_model")?.takeIf { it.isJsonPrimitive }?.asString?.let { m ->
+            Identifier.tryParse(m)?.let { stack.set(DataComponents.ITEM_MODEL, it) }
+        }
+        comps.getAsJsonObject("minecraft:profile")?.let { profObj ->
+            val tex = extractProfileTexture(profObj)
+            if (tex != null) {
+                val prop = if (tex.second.isNotEmpty()) Property("textures", tex.first, tex.second) else Property("textures", tex.first)
+                val propMap = PropertyMap(ImmutableMultimap.of("textures", prop))
+                val uuid = UUID.nameUUIDFromBytes(tex.first.toByteArray())
+                stack.set(DataComponents.PROFILE, ResolvableProfile.createResolved(GameProfile(uuid, "sb", propMap)))
+            }
+        }
+        comps.getAsJsonObject("minecraft:custom_data")?.get("id")?.takeIf { it.isJsonPrimitive }?.asString?.let { sbId ->
+            val tag = CompoundTag()
+            tag.putString("id", sbId)
+            CustomData.set(DataComponents.CUSTOM_DATA, stack, tag)
+        }
+        if (comps.get("minecraft:enchantment_glint_override")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) {
+            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true)
+        }
+        return stack
+    }
+
+    private fun extractProfileTexture(profObj: JsonObject): Pair<String, String>? {
+        val propsEl = profObj.get("properties") ?: return null
+        if (propsEl.isJsonArray) {
+            for (entry in propsEl.asJsonArray) {
+                val o = entry.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                if (o.get("name")?.asString == "textures") {
+                    val value = o.get("value")?.asString?.trim().orEmpty()
+                    val sig = o.get("signature")?.asString?.trim().orEmpty()
+                    if (value.isNotEmpty()) return value to sig
+                }
+            }
+        }
+        return null
+    }
 
     // Traduit les anciens IDs Minecraft 1.8 (NEU) vers les IDs 26.2 valides
     fun normalizeLegacyItemId(raw: String, damage: Int = 0): String {
@@ -363,9 +469,11 @@ object TextUtils {
             stack.has(DataComponents.DYED_COLOR)
 
     private fun shouldUpgradeCachedIcon(existing: ItemStack?, incoming: ItemStack): Boolean {
-        if (existing == null) return true
+        if (existing == null || existing.isEmpty) return true
         if (hasRichVisuals(incoming) && !hasRichVisuals(existing)) return true
-        if (incoming.has(DataComponents.LORE) && !existing.has(DataComponents.LORE)) return true
+        val inLoreCount = incoming.get(DataComponents.LORE)?.lines()?.size ?: 0
+        val exLoreCount = existing.get(DataComponents.LORE)?.lines()?.size ?: 0
+        if (inLoreCount > exLoreCount) return true
         return false
     }
 
@@ -399,12 +507,21 @@ object TextUtils {
         return stack
     }
 
+    internal fun normalizePetLookupKey(name: String): String {
+        val noLvl = petLevelPrefixRegex.replace(clean(name), "")
+        val plain = petSymbolCleanRegex.replace(noLvl, " ").trim()
+        if (plain.isEmpty()) return ""
+        return plain.uppercase().replace(Regex("""\s+"""), "_")
+    }
+
     object IconCache {
         private val liveStacks = ConcurrentHashMap<String, ItemStack>()
         private val rawJson = ConcurrentHashMap<String, JsonElement>()
         private val neuTemplates = ConcurrentHashMap<String, NeuVisualTemplate>()
+        private val neuPetTemplates = ConcurrentHashMap<String, NeuVisualTemplate>()
         private val neuBuiltStacks = ConcurrentHashMap<String, ItemStack>()
         private val fallbackStacks = ConcurrentHashMap<String, ItemStack>()
+        private val resolvedCache = ConcurrentHashMap<String, ItemStack>()
         private val neuNames = ConcurrentHashMap<String, String>()
 
         fun load(writer: AsyncStateWriter) {
@@ -415,15 +532,33 @@ object TextUtils {
                     if (!stack.isEmpty) liveStacks[key] = stack
                 }
             }
+            resolvedCache.clear()
+            fallbackStacks.clear()
         }
 
         fun registerNeuTemplates(templates: Map<String, NeuVisualTemplate>, names: Map<String, String> = emptyMap()) {
             neuTemplates.clear()
             neuTemplates.putAll(templates)
+            neuPetTemplates.clear()
+            val petRanks = HashMap<String, Int>()
+            for ((key, tpl) in templates) {
+                val semiIdx = key.indexOf(';')
+                if (semiIdx > 0) {
+                    val rank = key.substring(semiIdx + 1).toIntOrNull() ?: continue
+                    val petSlug = key.substring(0, semiIdx)
+                    val prev = petRanks[petSlug] ?: -1
+                    val score = if (tpl.skullTexture.isNotEmpty() || tpl.itemModel.isNotEmpty()) rank + 10 else rank
+                    if (score > prev) {
+                        petRanks[petSlug] = score
+                        neuPetTemplates[petSlug] = tpl
+                    }
+                }
+            }
             neuNames.clear()
             neuNames.putAll(names)
             neuBuiltStacks.clear()
             fallbackStacks.clear()
+            resolvedCache.clear()
         }
 
         fun neuDisplayNameFor(skyblockId: String): String? {
@@ -439,14 +574,18 @@ object TextUtils {
         fun record(groupKey: String, stack: ItemStack, writer: AsyncStateWriter) {
             if (groupKey.isEmpty() || stack.isEmpty) return
             val existing = liveStacks[groupKey]
-            val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
-            liveStacks[groupKey] = stack.copyWithCount(1)
-            fallbackStacks.clear()
-            if (shouldPersist) {
-                serializeIconStack(stack)?.let { encoded ->
-                    rawJson[groupKey] = encoded
-                    writer.submitIconsJson(rawJson)
-                }
+            val missingRaw = !rawJson.containsKey(groupKey)
+            val upgraded = shouldUpgradeCachedIcon(existing, stack)
+            if (!upgraded && !missingRaw) return
+            val copied = if (upgraded || existing == null) stack.copyWithCount(1) else existing
+            if (upgraded || existing == null) {
+                liveStacks[groupKey] = copied
+                fallbackStacks.clear()
+                resolvedCache.clear()
+            }
+            serializeIconStack(copied)?.let { encoded ->
+                rawJson[groupKey] = encoded
+                writer.submitIconsJson(rawJson, force = upgraded)
             }
         }
 
@@ -455,20 +594,33 @@ object TextUtils {
             deserializeIconStack(el)?.let { stack ->
                 if (!stack.isEmpty) {
                     val existing = liveStacks[groupKey]
-                    val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
-                    liveStacks[groupKey] = stack
-                    fallbackStacks.clear()
-                    if (shouldPersist) {
-                        serializeIconStack(stack)?.let { cleanJson ->
-                            rawJson[groupKey] = cleanJson
-                            writer.submitIconsJson(rawJson)
-                        }
+                    val missingRaw = !rawJson.containsKey(groupKey)
+                    val upgraded = shouldUpgradeCachedIcon(existing, stack)
+                    if (!upgraded && !missingRaw) return
+                    val activeStack = if (upgraded || existing == null) {
+                        liveStacks[groupKey] = stack
+                        fallbackStacks.clear()
+                        resolvedCache.clear()
+                        stack
+                    } else {
+                        existing
+                    }
+                    serializeIconStack(activeStack)?.let { cleanJson ->
+                        rawJson[groupKey] = cleanJson
+                        writer.submitIconsJson(rawJson, force = upgraded)
                     }
                 }
             }
         }
 
         fun resolve(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack {
+            val fastKey = if (groupKey.isNotEmpty() && groupKey == skyblockId && mcItemId.isEmpty()) {
+                groupKey
+            } else {
+                "$groupKey#$skyblockId#$mcItemId#${if (skyblockId == "PET") name else ""}"
+            }
+            resolvedCache[fastKey]?.let { return it }
+
             val sbUpper = skyblockId.uppercase()
             val sbCanon = canonicalSkyblockId(sbUpper)
             val live = liveStacks[groupKey]
@@ -476,25 +628,38 @@ object TextUtils {
                     liveStacks[sbUpper] ?: liveStacks[sbCanon]
                 } else null
 
+            val petSlug = if (sbUpper == "PET" || groupKey.startsWith("PET|", ignoreCase = true)) {
+                normalizePetLookupKey(name)
+            } else ""
+
             val tplKey = when {
+                petSlug.isNotEmpty() -> petSlug
                 sbCanon.isNotEmpty() -> sbCanon
                 groupKey.isNotEmpty() -> canonicalSkyblockId(groupKey.substringBefore('|'))
                 else -> ""
             }
-            val tpl = if (tplKey.isNotEmpty()) (neuTemplates[tplKey] ?: neuTemplates[sbUpper]) else null
-
-            if (live != null && !live.isEmpty && (tpl == null || hasRichVisuals(live))) {
-                return live
+            val tpl = if (petSlug.isNotEmpty()) {
+                neuPetTemplates[petSlug]
+            } else if (tplKey.isNotEmpty()) {
+                neuTemplates[tplKey] ?: neuTemplates[sbUpper]
+            } else {
+                null
             }
-            if (tpl != null) {
-                val cacheKey = if (tplKey.isNotEmpty()) tplKey else groupKey
-                return neuBuiltStacks.computeIfAbsent(cacheKey) {
-                    buildNeuTemplateStack(tplKey, name, tpl)
+
+            val resolved = when {
+                live != null && !live.isEmpty && (tpl == null || hasRichVisuals(live)) -> live
+                tpl != null -> {
+                    val cacheKey = if (tplKey.isNotEmpty()) tplKey else groupKey
+                    neuBuiltStacks.computeIfAbsent(cacheKey) {
+                        buildNeuTemplateStack(tplKey, name, tpl)
+                    }
+                }
+                else -> fallbackStacks.computeIfAbsent("$groupKey|$sbUpper|$mcItemId") {
+                    resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
                 }
             }
-            return fallbackStacks.computeIfAbsent("$groupKey|$sbUpper|$mcItemId") {
-                resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
-            }
+            resolvedCache[fastKey] = resolved
+            return resolved
         }
     }
 

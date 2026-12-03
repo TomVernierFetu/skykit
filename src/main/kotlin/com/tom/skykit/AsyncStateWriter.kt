@@ -125,8 +125,8 @@ class AsyncStateWriter(private val baseDir: Path) {
         }
     }
 
-    fun submitIconsJson(icons: Map<String, JsonElement>) {
-        if (icons.size == lastIconsCount && icons.isNotEmpty()) return
+    fun submitIconsJson(icons: Map<String, JsonElement>, force: Boolean = false) {
+        if (!force && icons.size == lastIconsCount && icons.isNotEmpty()) return
         lastIconsCount = icons.size
         val copy = LinkedHashMap(icons)
         executor.execute {

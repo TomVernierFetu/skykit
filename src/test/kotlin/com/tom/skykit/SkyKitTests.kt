@@ -1,5 +1,7 @@
 package com.tom.skykit
 
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import com.tom.skykit.ui.RecipesScreen
 import java.nio.file.Files
 import kotlin.test.Test
@@ -505,6 +507,34 @@ class SkyKitTests {
         val recipes3 = RecipeTracker(writer3, collector3, IslandChestTracker(writer3, collector3), storageTracker)
         recipes3.loadPinned()
         assertEquals(listOf("B", "C"), recipes3.hudPinnedList().map { it.skyblockId })
+        // Verify schemaVersion < 3 triggers one-time re-parse (updatedAtMs = 0), while schemaVersion == 3 keeps timestamp
+        val v3Snap = legacySnapWithContainer.copy(schemaVersion = 3)
+        storageTracker.applyLoadedSnapshot(v3Snap)
+        assertEquals(9999L, storageTracker.containerUpdatedAtMs("bp_6"))
+        storageTracker.applyLoadedSnapshot(legacySnapWithContainer)
+        assertEquals(0L, storageTracker.containerUpdatedAtMs("bp_6"))
+
+        // Pet name lookup & dynamic enchantment JSON stripping for codec fallback
+        assertEquals("ELEPHANT", TextUtils.normalizePetLookupKey("[Lvl 100] Elephant"))
+        assertEquals("GRANDMA_WOLF", TextUtils.normalizePetLookupKey("§6[Lvl 84] Grandma Wolf ★"))
+        val rawItemJson = JsonParser.parseString(
+            """{"id":"minecraft:diamond_hoe","components":{"minecraft:enchantments":{"levels":{"minecraft:efficiency":5}},"minecraft:profile":{"properties":[{"name":"textures","value":"abc"}]},"minecraft:lore":["line1"]}}"""
+        ).asJsonObject
+        val safeJson = TextUtils.stripDynamicComponents(rawItemJson)
+        val safeComps = safeJson.getAsJsonObject("components")
+        assertFalse(safeComps.has("minecraft:enchantments"))
+        assertTrue(safeComps.get("minecraft:enchantment_glint_override").asBoolean)
+        assertTrue(safeComps.has("minecraft:profile"))
+        assertTrue(safeComps.has("minecraft:lore"))
+
+        // Forced icon persistence overwrites existing map even when entry count does not change
+        val iconDir = Files.createTempDirectory("skykit-icon-force")
+        val iconWriter = AsyncStateWriter(iconDir)
+        iconWriter.submitIconsJson(mapOf("HOE" to JsonPrimitive("old")), force = true)
+        iconWriter.submitIconsJson(mapOf("HOE" to JsonPrimitive("upgraded")), force = true)
+        iconWriter.shutdown()
+        assertEquals("upgraded", AsyncStateWriter(iconDir).loadIconsJson()["HOE"]?.asString)
+
         writer3.shutdown()
     }
 }

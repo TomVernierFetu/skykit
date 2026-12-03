@@ -135,6 +135,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     var activeStorageHighlight: StorageHighlightTarget? = null
         private set
 
+    @Volatile
+    var dataRevision: Int = 0
+        private set
+
     private var sacksCache: List<SackEntry> = emptyList()
     private var lastSacksMtime: Long = -1L
     private var lastPlayerStorageMtime: Long = -1L
@@ -151,7 +155,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
 
     internal fun applyLoadedSnapshot(loaded: PlayerStoragesSnapshot) {
         capturedStorages.clear()
-        val forceApiUpgrade = loaded.schemaVersion < 2
+        val forceApiUpgrade = loaded.schemaVersion < 3
         for ((k, c) in loaded.storages) {
             val cleanedItems = c.items.filterNot { item ->
                 (item.skyblockId.isEmpty() && isGuiJunkName(item.name)) ||
@@ -167,6 +171,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         expectedEcPages.addAll(loaded.expectedEcPages)
         expectedBackpacks.clear()
         expectedBackpacks.addAll(loaded.expectedBackpacks)
+        dataRevision++
     }
 
     internal fun containerUpdatedAtMs(key: String): Long? = capturedStorages[key]?.updatedAtMs
@@ -311,7 +316,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             val invFirstSlot = LinkedHashMap<String, Int>()
             for (slot in 0 until minOf(player.inventory.containerSize, 36)) {
                 val stack = player.inventory.getItem(slot)
-                val sum = TextUtils.summarizeStack(slot, stack, maxLoreLines = 28) ?: continue
+                val sum = TextUtils.summarizeStack(slot, stack, maxLoreLines = 40) ?: continue
                 if (TextUtils.isHypixelGuiFiller(slot, stack, sum.name, sum.skyblockId)) continue
                 if (sum.skyblockId == "SKYBLOCK_MENU") continue
                 val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
@@ -342,7 +347,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             )
             for ((eqSlot, eqName) in equipSlots) {
                 val stack = player.getItemBySlot(eqSlot)
-                val sum = TextUtils.summarizeStack(0, stack, maxLoreLines = 10) ?: continue
+                val sum = TextUtils.summarizeStack(0, stack, maxLoreLines = 40) ?: continue
                 val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
                 TextUtils.IconCache.record(gKey, stack, writer)
                 registerItemMeta(gKey, sum.skyblockId, dispName, sum.mcItemId, sum.lore)
@@ -632,7 +637,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             val cleanName = TextUtils.clean(stack.hoverName.string)
             val sbId = TextUtils.skyblockId(stack)
             if (TextUtils.isHypixelGuiFiller(i, stack, cleanName, sbId)) continue
-            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 28) ?: continue
+            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 40) ?: continue
             if (session.key == "the_forge" && isForgeItemInProgress(summary.lore)) continue
             val finalSummary = if (session.key == "the_forge") summary.copy(lore = stripForgeStatusLore(summary.lore)) else summary
             val (gKey, _) = TextUtils.classifyItemGroup(finalSummary.skyblockId, finalSummary.name, finalSummary.lore)
@@ -702,8 +707,9 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     }
 
     private fun persistStoragesSnapshot(playerName: String) {
+        dataRevision++
         val snap = PlayerStoragesSnapshot(
-            schemaVersion = 2,
+            schemaVersion = 3,
             updatedAtMs = System.currentTimeMillis(),
             playerName = playerName,
             storages = LinkedHashMap(capturedStorages),
@@ -798,6 +804,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             if (amt > 0) list.add(SackEntry(id, amt))
         }
         sacksCache = list
+        dataRevision++
     }
 
     private fun importSkyblockApiStorages(path: Path) {
@@ -806,6 +813,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
 
         importStorageArray(normal.getAsJsonArray("enderchests"), StorageCategory.ENDER_CHEST, "ec_", "EC ")
         importStorageArray(normal.getAsJsonArray("backpacks"), StorageCategory.BACKPACK, "bp_", "BP #")
+        dataRevision++
     }
 
     private fun importStorageArray(
@@ -860,7 +868,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         if (cleanName.isBlank()) return null
         val loreList = ArrayList<String>()
         comps?.getAsJsonArray("minecraft:lore")?.let { lArr ->
-            for (i in 0 until minOf(lArr.size(), 28)) {
+            for (i in 0 until minOf(lArr.size(), 40)) {
                 val line = TextUtils.clean(extractJsonComponentText(lArr[i]))
                 if (line.isNotEmpty()) loreList.add(line)
             }

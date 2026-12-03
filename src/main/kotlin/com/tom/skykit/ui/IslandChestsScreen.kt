@@ -16,6 +16,7 @@ import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.core.component.DataComponents
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
@@ -39,6 +40,13 @@ class IslandChestsScreen(
         private var savedSelectedKey: String? = null
         private var savedGridScroll = 0
         private var savedDetailScroll = 0
+        private val srcIconIsland by lazy { ItemStack(Items.CHEST) }
+        private val srcIconInv by lazy { ItemStack(Items.PLAYER_HEAD) }
+        private val srcIconEc by lazy { ItemStack(Items.ENDER_CHEST) }
+        private val srcIconBp by lazy { ItemStack(Items.SHULKER_BOX) }
+        private val srcIconPv by lazy { ItemStack(Items.IRON_BLOCK) }
+        private val srcIconSacks by lazy { ItemStack(Items.EMERALD) }
+        private val srcIconBags by lazy { ItemStack(Items.ANVIL) }
     }
 
     private enum class SortMode(val label: String) {
@@ -94,6 +102,12 @@ class IslandChestsScreen(
     private var catalogCache: List<UnifiedStorageItem> = emptyList()
     private var scanAudit: StorageScanAudit = StorageScanAudit(overviewChecked = false, missingItems = emptyList())
     private var catalogLoadedAtMs = 0L
+    private var lastStorageRev = -1
+    private var lastChestRev = -1
+    private var cachedStatsKey = ""
+    private var cachedStatsText = ""
+    private var cachedTooltipKey = ""
+    private var cachedTooltipLines: List<Component> = emptyList()
     private var cachedFilterKey = ""
     private var cachedFilteredItems: List<UnifiedStorageItem> = emptyList()
 
@@ -216,9 +230,13 @@ class IslandChestsScreen(
 
     private fun refreshCatalog(force: Boolean) {
         val now = System.currentTimeMillis()
-        if (force || now - catalogLoadedAtMs > 1500L) {
+        val sRev = storages.dataRevision
+        val cRev = tracker.dataRevision
+        if (force || sRev != lastStorageRev || cRev != lastChestRev || now - catalogLoadedAtMs > 3000L) {
             catalogCache = storages.buildUnifiedCatalog(minecraft, tracker)
             scanAudit = storages.getScanAudit(tracker, minecraft)
+            lastStorageRev = sRev
+            lastChestRev = cRev
             catalogLoadedAtMs = now
         }
     }
@@ -234,9 +252,17 @@ class IslandChestsScreen(
     private fun formatNum(n: Int): String = numFormat.format(n)
 
     private fun formatCompactCount(count: Int): String = when {
-        count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0).replace(".0M", "M")
+        count >= 1_000_000 -> {
+            val whole = count / 1_000_000
+            val tenths = (count % 1_000_000) / 100_000
+            if (tenths == 0) "${whole}M" else "${whole}.${tenths}M"
+        }
         count >= 10_000 -> "${count / 1000}k"
-        count >= 1_000 -> String.format(Locale.US, "%.1fk", count / 1000.0).replace(".0k", "k")
+        count >= 1_000 -> {
+            val whole = count / 1_000
+            val tenths = (count % 1_000) / 100
+            if (tenths == 0) "${whole}k" else "${whole}.${tenths}k"
+        }
         else -> count.toString()
     }
 
@@ -265,15 +291,20 @@ class IslandChestsScreen(
         drawBevelBox(graphics, px + pad, py + 3, pw - pad * 2, 16, 0xFF1A1E28.toInt(), 0xFF33394A.toInt())
         graphics.text(font, title, px + pad + 6, py + 7, 0xFFE6EEF8.toInt())
 
-        val filteredTypes = catalogCache.count { it.matchesFilter(sourceFilter) }
-        val totalItemsFiltered = catalogCache.sumOf { it.countForFilter(sourceFilter) }
         val islandSum = tracker.summary()
-        val statsText = trimText(
-            "${formatNum(islandSum.chestCount)} chests | ${formatNum(totalItemsFiltered)} items | ${formatNum(filteredTypes)} types",
-            max(40, pw - pad * 2 - font.width(title) - 18)
-        )
-        val statsW = font.width(statsText)
-        graphics.text(font, statsText, px + pw - pad - 6 - statsW, py + 7, 0xFF66EE99.toInt())
+        val statsMaxW = max(40, pw - pad * 2 - font.width(title) - 18)
+        val statsKey = "$catalogLoadedAtMs:${sourceFilter.name}:${islandSum.chestCount}:$statsMaxW"
+        if (statsKey != cachedStatsKey) {
+            cachedStatsKey = statsKey
+            val filteredTypes = catalogCache.count { it.matchesFilter(sourceFilter) }
+            val totalItemsFiltered = catalogCache.sumOf { it.countForFilter(sourceFilter) }
+            cachedStatsText = trimText(
+                "${formatNum(islandSum.chestCount)} chests | ${formatNum(totalItemsFiltered)} items | ${formatNum(filteredTypes)} types",
+                statsMaxW
+            )
+        }
+        val statsW = font.width(cachedStatsText)
+        graphics.text(font, cachedStatsText, px + pw - pad - 6 - statsW, py + 7, 0xFF66EE99.toInt())
 
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
 
@@ -401,7 +432,9 @@ class IslandChestsScreen(
 
                 val icon = storages.iconStackFor(item)
                 graphics.item(icon, sx + 3, sy + 3)
-                graphics.itemDecorations(font, icon, sx + 3, sy + 3, "")
+                if (icon.isBarVisible) {
+                    graphics.itemDecorations(font, icon, sx + 3, sy + 3, "")
+                }
 
                 val shownCount = item.countForFilter(sourceFilter)
                 pendingCounts.add(
@@ -468,7 +501,9 @@ class IslandChestsScreen(
         val innerW = dw - 14
         val icon = storages.iconStackFor(selected)
         graphics.item(icon, padX, dy + 7)
-        graphics.itemDecorations(font, icon, padX, dy + 7, "")
+        if (icon.isBarVisible) {
+            graphics.itemDecorations(font, icon, padX, dy + 7, "")
+        }
 
         val nameX = padX + 20
         val nameMaxW = max(40, dx + dw - nameX - 7)
@@ -664,13 +699,13 @@ class IslandChestsScreen(
                 }
 
                 val srcIcon = when (src.category) {
-                    StorageCategory.ISLAND -> ItemStack(Items.CHEST)
-                    StorageCategory.INVENTORY -> ItemStack(Items.PLAYER_HEAD)
-                    StorageCategory.ENDER_CHEST -> ItemStack(Items.ENDER_CHEST)
-                    StorageCategory.BACKPACK -> ItemStack(Items.SHULKER_BOX)
-                    StorageCategory.PERSONAL_VAULT -> ItemStack(Items.IRON_BLOCK)
-                    StorageCategory.SACKS -> ItemStack(Items.EMERALD)
-                    StorageCategory.BAGS -> ItemStack(Items.ANVIL)
+                    StorageCategory.ISLAND -> srcIconIsland
+                    StorageCategory.INVENTORY -> srcIconInv
+                    StorageCategory.ENDER_CHEST -> srcIconEc
+                    StorageCategory.BACKPACK -> srcIconBp
+                    StorageCategory.PERSONAL_VAULT -> srcIconPv
+                    StorageCategory.SACKS -> srcIconSacks
+                    StorageCategory.BAGS -> srcIconBags
                 }
                 graphics.pose().pushMatrix()
                 graphics.pose().translate((rx + 4).toFloat(), (curY + 7).toFloat())
@@ -724,9 +759,9 @@ class IslandChestsScreen(
         val barH = max(18, (trackH.toFloat() / totalContentH.toFloat() * trackH).roundToInt()).coerceAtMost(trackH)
         val barY = trackY + ((scroll.toFloat() / maxScrollVal.toFloat()) * (trackH - barH)).roundToInt()
         val active = draggingScrollSide == side ||
-            (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
-        graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF23242C.toInt())
-        graphics.fill(barX, barY, barX + 3, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
+            (mouseX in (barX - 5)..(barX + 8) && mouseY in trackY..(trackY + trackH))
+        graphics.fill(barX, trackY, barX + 4, trackY + trackH, 0xFF23242C.toInt())
+        graphics.fill(barX, barY, barX + 4, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
         val bounds = intArrayOf(barX, trackY, trackH, barY, barH, maxScrollVal)
         if (side == 1) gridSbBounds = bounds else detailSbBounds = bounds
     }
@@ -738,10 +773,11 @@ class IslandChestsScreen(
         val trackH = bounds[2]
         val thumbY = bounds[3]
         val thumbH = bounds[4]
-        if (mx !in (barX - 4).toDouble()..(barX + 7).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
+        if (mx !in (barX - 5).toDouble()..(barX + 8).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
             return false
         }
         draggingScrollSide = side
+        isDragging = true
         if (my in thumbY.toDouble()..(thumbY + thumbH).toDouble()) {
             scrollDragGrabY = my - thumbY
         } else {
@@ -785,24 +821,32 @@ class IslandChestsScreen(
         item: UnifiedStorageItem,
         shownCount: Int
     ): List<Component> {
-        val lines = if (item.sampleLore.isNotEmpty()) {
+        val price = SkyBlockPriceService.priceFor(item.skyblockId)
+        val tipKey = "${item.groupKey}:${sourceFilter.name}:$shownCount:$catalogLoadedAtMs:${price?.unitPrice ?: -1.0}"
+        if (tipKey == cachedTooltipKey && cachedTooltipLines.isNotEmpty()) {
+            return cachedTooltipLines
+        }
+        val nativeLoreCount = stack.get(DataComponents.LORE)?.lines()?.size ?: 0
+        val lines = if (nativeLoreCount > 0) {
+            Screen.getTooltipFromItem(minecraft, stack).toMutableList()
+        } else if (item.sampleLore.isNotEmpty()) {
             val out = ArrayList<Component>(item.sampleLore.size + 10)
             out.add(Component.literal("§f${item.name}"))
-            for (raw in item.sampleLore.take(28)) {
+            for (raw in item.sampleLore.take(40)) {
                 out.add(Component.literal(formatLoreLine(raw)))
             }
             out
         } else {
             Screen.getTooltipFromItem(minecraft, stack).toMutableList()
         }
+        val shown = if (sourceFilter == StorageFilterGroup.ALL) item.totalCount else shownCount
         lines.add(Component.literal("§8--------------------"))
         val totalLine = if (sourceFilter == StorageFilterGroup.ALL) {
             "§bSkyKit Total: §e${formatNum(item.totalCount)} §7(${item.sources.size} sources)"
         } else {
-            "§bSkyKit ${sourceFilter.label}: §e${formatNum(shownCount)} §7(Total: ${formatNum(item.totalCount)})"
+            "§bSkyKit ${sourceFilter.label}: §e${formatNum(shown)} §7(Total: ${formatNum(item.totalCount)})"
         }
         lines.add(Component.literal(totalLine))
-        val price = SkyBlockPriceService.priceFor(item.skyblockId)
         if (price != null) {
             val qty = (if (sourceFilter == StorageFilterGroup.ALL) item.totalCount else shownCount).coerceAtLeast(1)
             val stackUnit = stack.maxStackSize.coerceIn(1, 64)
@@ -836,6 +880,8 @@ class IslandChestsScreen(
             lines.add(Component.literal("§8ID: ${item.skyblockId}"))
         }
         lines.add(Component.literal("§8Click slot to inspect / open"))
+        cachedTooltipKey = tipKey
+        cachedTooltipLines = lines
         return lines
     }
 
@@ -945,6 +991,7 @@ class IslandChestsScreen(
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
         if (draggingScrollSide != 0) {
             draggingScrollSide = 0
+            isDragging = false
             persistSessionState()
             return true
         }

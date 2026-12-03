@@ -566,14 +566,14 @@ class ModConfigScreen(
         maxScroll = max(0, totalH - 5 - vh)
         if (scrollOffset > maxScroll) scrollOffset = maxScroll
         if (maxScroll > 0) {
-            val barX = vx + vw - 4
+            val barX = vx + vw - 5
             val trackY = vy + 2
             val trackH = vh - 4
             val thumbH = max(20, (vh.toFloat() * vh / max(1, totalH)).roundToInt()).coerceAtMost(trackH)
             val thumbY = trackY + ((trackH - thumbH) * (scrollOffset.toFloat() / maxScroll)).roundToInt()
-            val active = draggingScrollbar || (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
-            graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF25252E.toInt())
-            graphics.fill(barX, thumbY, barX + 3, thumbY + thumbH, if (active) 0xFF98A0BA.toInt() else 0xFF6A7088.toInt())
+            val active = draggingScrollbar || (mouseX in (barX - 5)..(barX + 8) && mouseY in trackY..(trackY + trackH))
+            graphics.fill(barX, trackY, barX + 4, trackY + trackH, 0xFF25252E.toInt())
+            graphics.fill(barX, thumbY, barX + 4, thumbY + thumbH, if (active) 0xFF98A0BA.toInt() else 0xFF6A7088.toInt())
             sbBounds = intArrayOf(barX, trackY, trackH, thumbY, thumbH, maxScroll)
         }
     }
@@ -713,8 +713,9 @@ class ModConfigScreen(
         val my = event.y()
 
         sbBounds?.let { b ->
-            if (event.button() == 0 && mx in (b[0] - 4).toDouble()..(b[0] + 7).toDouble() && my in b[1].toDouble()..(b[1] + b[2]).toDouble()) {
+            if (event.button() == 0 && mx in (b[0] - 5).toDouble()..(b[0] + 8).toDouble() && my in b[1].toDouble()..(b[1] + b[2]).toDouble()) {
                 draggingScrollbar = true
+                isDragging = true
                 if (my in b[3].toDouble()..(b[3] + b[4]).toDouble()) {
                     sbDragGrabY = my - b[3]
                 } else {
@@ -838,6 +839,7 @@ class ModConfigScreen(
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
         if (draggingScrollbar) {
             draggingScrollbar = false
+            isDragging = false
             return true
         }
         if (draggingSlider != null) {
