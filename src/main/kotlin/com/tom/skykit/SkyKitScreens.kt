@@ -13,6 +13,7 @@ import com.tom.skykit.ui.SkyKitPhoneScreen
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.network.chat.Component
 
 object SkyKitScreens {
     @Volatile private var chatTrackerRef: ChatTracker? = null
@@ -87,6 +88,7 @@ object SkyKitScreens {
     fun createConfigScreen(parent: Screen?, initialCategoryId: String? = null): Screen {
         val cfg = SkyKitConfig.data
         var updateBadge = AutoUpdater.downloadedVersion?.let { "Ready: ${it.substringBefore('+')}" } ?: currentVersion()
+        var neuRefreshLabel = "Refresh"
 
         val categories = listOf(
             ConfigCategory(
@@ -162,9 +164,22 @@ object SkyKitScreens {
                         ConfigOption.Action(
                             title = "Refresh NEU Recipes",
                             description = "Reload and check NEU SkyBlock recipe database updates.",
-                            buttonLabel = { "Refresh" },
+                            buttonLabel = { neuRefreshLabel },
                             onPress = {
-                                recipesRef?.loadRecipesAsync(forceReload = true)
+                                neuRefreshLabel = "Syncing..."
+                                recipesRef?.loadRecipesAsync(forceReload = true) { detail ->
+                                    Minecraft.getInstance().execute {
+                                        neuRefreshLabel = when {
+                                            detail.contains("updated", ignoreCase = true) -> "Updated"
+                                            detail.contains("unchanged", ignoreCase = true) -> "Up to date"
+                                            detail.contains("recipes", ignoreCase = true) -> "Done"
+                                            else -> "Failed"
+                                        }
+                                        Minecraft.getInstance().gui.hud.chat.addClientSystemMessage(
+                                            Component.literal("§b[SkyKit] §fNEU Recipes: §a$detail")
+                                        )
+                                    }
+                                }
                             }
                         )
                     )

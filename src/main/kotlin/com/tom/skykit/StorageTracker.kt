@@ -146,11 +146,13 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         syncSkyblockApiIfNeeded(force = true)
     }
 
-    internal fun isForgeItemInProgress(lore: List<String>): Boolean =
-        lore.any { line ->
-            val lower = line.lowercase()
-            lower.contains("time remaining:") || lower.startsWith("currently making:")
+    internal fun isForgeItemInProgress(lore: List<String>): Boolean {
+        val lines = lore.map { it.lowercase() }
+        if (lines.any { it.contains("click to claim") || it.contains("completed!") }) {
+            return false
         }
+        return lines.any { it.contains("time remaining:") || it.startsWith("currently making:") }
+    }
 
     private fun isGuiJunkName(name: String): Boolean {
         val lower = name.trim().lowercase()

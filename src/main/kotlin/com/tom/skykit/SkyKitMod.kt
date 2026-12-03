@@ -192,6 +192,9 @@ object SkyKitMod : ClientModInitializer {
                     SkyKitConfig.save()
                     false
                 }
+                ScreenMouseEvents.allowMouseScroll(screen).register { _, mouseX, mouseY, _, verticalAmount ->
+                    recipes.handleContainerHudScroll(mouseX, mouseY, verticalAmount)
+                }
             }
         }
 

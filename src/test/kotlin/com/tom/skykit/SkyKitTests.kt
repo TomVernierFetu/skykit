@@ -361,6 +361,7 @@ class SkyKitTests {
         assertNull(storages.openCommandFor("10,64,20", StorageCategory.ISLAND))
 
         assertTrue(storages.isForgeItemInProgress(listOf("Currently making: Refined Diamond", "Time Remaining: 7h 58m")))
+        assertFalse(storages.isForgeItemInProgress(listOf("Currently making: Refined Tungsten", "Time Remaining: Completed!", "Click to claim!")))
         assertFalse(storages.isForgeItemInProgress(listOf("Completed!", "Click to claim!")))
 
         // Price parsing & formatting tests

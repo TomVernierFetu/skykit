@@ -125,7 +125,7 @@ class RecipeTracker(
 
     enum class RepoState { IDLE, LOADING, READY, NOT_FOUND, ERROR }
 
-    enum class HudActionType { TOGGLE_PIN_FOLD, TOGGLE_NODE_FOLD, DEC_AMOUNT, INC_AMOUNT, UNPIN }
+    enum class HudActionType { TOGGLE_ALL_FOLD, TOGGLE_PIN_FOLD, TOGGLE_NODE_FOLD, DEC_AMOUNT, INC_AMOUNT, UNPIN }
 
     private data class HudHitbox(
         val type: HudActionType,
@@ -175,6 +175,8 @@ class RecipeTracker(
     private val hudCollapsedPins = HashSet<String>()
     private val hudExpandedNodes = HashSet<String>()
     private val containerHudHitboxes = ArrayList<HudHitbox>()
+    private var hudScrollOffset = 0
+    private var hudMaxScroll = 0
 
     private val monitoredPins = HashMap<String, PinMonitorState>()
     private var progressTickCounter = 0
@@ -199,12 +201,16 @@ class RecipeTracker(
         )
     }
 
-    fun loadRecipesAsync(forceReload: Boolean = false) {
+    fun loadRecipesAsync(forceReload: Boolean = false, onComplete: ((String) -> Unit)? = null) {
         if (!forceReload && recipes.isNotEmpty()) {
             repoState = RepoState.READY
+            onComplete?.invoke(statusDetail)
             return
         }
-        if (!loadingFlag.compareAndSet(false, true)) return
+        if (!loadingFlag.compareAndSet(false, true)) {
+            onComplete?.invoke(statusDetail)
+            return
+        }
         if (recipes.isEmpty()) {
             repoState = RepoState.LOADING
             statusDetail = "Loading NEU recipes..."
@@ -255,6 +261,7 @@ class RecipeTracker(
                 }
             } finally {
                 loadingFlag.set(false)
+                onComplete?.invoke(statusDetail)
             }
         }, "skykit-recipes").apply { isDaemon = true }.start()
     }
@@ -911,44 +918,77 @@ class RecipeTracker(
         val rowH = 12
         val headerGap = 3
         val headerCount = rows.count { it is HudRenderRow.Header }
-        val boxH = gripH + rows.size * rowH + max(0, headerCount - 1) * headerGap + 7
+        val contentH = rows.size * rowH + max(0, headerCount - 1) * headerGap
+        val fullBoxH = gripH + contentH + 7
+        val maxBoxH = max(110, (mc.window.guiScaledHeight * 0.62f).roundToInt())
+        val boxH = min(fullBoxH, maxBoxH)
         val (x, y) = resolveHudPosition(mc, boxW, boxH)
         lastContainerHudBounds = intArrayOf(x, y, boxW, boxH)
+
+        val bodyTop = y + gripH + 2
+        val bodyBottom = y + boxH - 3
+        val bodyViewH = max(12, bodyBottom - bodyTop)
+        hudMaxScroll = max(0, contentH - bodyViewH)
+        hudScrollOffset = hudScrollOffset.coerceIn(0, hudMaxScroll)
+        val scrollbarReserve = if (hudMaxScroll > 0) 5 else 0
 
         gui.fill(x, y, x + boxW, y + boxH, 0xCC10131A.toInt())
         gui.outline(x, y, boxW, boxH, 0xFF3E4B63.toInt())
 
-        // Barre de prise superieure pour glisser-deposer facilement
+        // Barre de prise superieure pour glisser-deposer facilement et tout plier/deplier
         val gripHover = mouseX in x until (x + boxW) && mouseY in y until (y + gripH)
         gui.fill(x + 1, y + 1, x + boxW - 1, y + gripH, if (gripHover) 0xFF232C3E.toInt() else 0xFF151923.toInt())
         gui.text(font, "§7⋮⋮ Recipes §8(drag here)", x + 6, y + 2, 0xFFFFFFFF.toInt(), false)
 
-        var curY = y + gripH + 2
+        val allPinsCollapsed = plans.all { it.recipe.skyblockId in hudCollapsedPins }
+        val collapseAllX = x + boxW - 13
+        val collapseAllY = y + 1
+        drawHudMiniButton(
+            gui,
+            mc,
+            collapseAllX,
+            collapseAllY,
+            10,
+            if (allPinsCollapsed) "▶" else "▼",
+            mouseX,
+            mouseY,
+            0xFF475569.toInt()
+        )
+        containerHudHitboxes.add(HudHitbox(HudActionType.TOGGLE_ALL_FOLD, "all", collapseAllX, collapseAllY, 10, 10))
+
+        fun addClippedHitbox(type: HudActionType, targetKey: String, hx: Int, hy: Int, hw: Int, hh: Int) {
+            val top = max(bodyTop, hy)
+            val bot = min(bodyBottom, hy + hh)
+            if (bot > top) containerHudHitboxes.add(HudHitbox(type, targetKey, hx, top, hw, bot - top))
+        }
+
+        gui.enableScissor(x + 1, bodyTop, x + boxW - 1, bodyBottom)
+        var curY = bodyTop - hudScrollOffset
         var firstHeader = true
         for (row in rows) {
             when (row) {
                 is HudRenderRow.Header -> {
                     if (!firstHeader) curY += headerGap
                     firstHeader = false
-                    gui.fill(x + 2, curY, x + boxW - 2, curY + rowH - 1, 0xFF1A202D.toInt())
+                    gui.fill(x + 2, curY, x + boxW - 2 - scrollbarReserve, curY + rowH - 1, 0xFF1A202D.toInt())
 
                     val arrowStr = if (row.collapsed) "§b▶" else "§b▼"
                     gui.text(font, arrowStr, x + 5, curY + 2, 0xFFFFFFFF.toInt(), false)
 
                     val btnY = curY + 1
                     val btnSize = 10
-                    val xUnpin = x + boxW - 4 - btnSize
+                    val xUnpin = x + boxW - 4 - scrollbarReserve - btnSize
                     val xPlus = xUnpin - 2 - btnSize
                     val xMinus = xPlus - 2 - btnSize
 
                     drawHudMiniButton(gui, mc, xMinus, btnY, btnSize, "-", mouseX, mouseY, 0xFF475569.toInt())
-                    containerHudHitboxes.add(HudHitbox(HudActionType.DEC_AMOUNT, row.recipeId, xMinus, btnY, btnSize, btnSize))
+                    addClippedHitbox(HudActionType.DEC_AMOUNT, row.recipeId, xMinus, btnY, btnSize, btnSize)
 
                     drawHudMiniButton(gui, mc, xPlus, btnY, btnSize, "+", mouseX, mouseY, 0xFF475569.toInt())
-                    containerHudHitboxes.add(HudHitbox(HudActionType.INC_AMOUNT, row.recipeId, xPlus, btnY, btnSize, btnSize))
+                    addClippedHitbox(HudActionType.INC_AMOUNT, row.recipeId, xPlus, btnY, btnSize, btnSize)
 
                     drawHudMiniButton(gui, mc, xUnpin, btnY, btnSize, "×", mouseX, mouseY, 0xFF994444.toInt())
-                    containerHudHitboxes.add(HudHitbox(HudActionType.UNPIN, row.recipeId, xUnpin, btnY, btnSize, btnSize))
+                    addClippedHitbox(HudActionType.UNPIN, row.recipeId, xUnpin, btnY, btnSize, btnSize)
 
                     val statusW = font.width(row.status)
                     val statusX = xMinus - 4 - statusW
@@ -958,34 +998,42 @@ class RecipeTracker(
                     val trimmedTitle = trimHudText(mc, "§6${row.title}", titleMaxW)
                     gui.text(font, trimmedTitle, x + 15, curY + 2, 0xFFFFFFFF.toInt(), true)
                     // Zone de pliage limitee uniquement a la fleche pour laisser le reste deplacable
-                    containerHudHitboxes.add(HudHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, 13, rowH))
+                    addClippedHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, 13, rowH)
                     curY += rowH
                 }
                 is HudRenderRow.Node -> {
                     val indentPx = 6 + min(row.node.depth, 3) * 8
-                    val maxTw = max(24, boxW - indentPx - 6)
+                    val maxTw = max(24, boxW - indentPx - 6 - scrollbarReserve)
                     val txt = trimHudText(mc, row.label, maxTw)
                     val arrowW = 14
-                    val arrowHover = row.node.hasChildren && mouseX in (x + indentPx - 2) until (x + indentPx + arrowW) && mouseY in curY until (curY + rowH)
+                    val inBody = mouseY in bodyTop until bodyBottom
+                    val arrowHover = inBody && row.node.hasChildren && mouseX in (x + indentPx - 2) until (x + indentPx + arrowW) && mouseY in curY until (curY + rowH)
                     if (arrowHover) {
                         gui.fill(x + indentPx - 2, curY, x + indentPx + arrowW, curY + rowH - 1, 0x553B4A66.toInt())
                     }
                     gui.text(font, txt, x + indentPx, curY + 2, 0xFFFFFFFF.toInt(), true)
                     if (row.node.hasChildren) {
-                        containerHudHitboxes.add(
-                            HudHitbox(
-                                type = HudActionType.TOGGLE_NODE_FOLD,
-                                targetKey = "${row.recipeId}:${row.node.nodePath}",
-                                x = x + indentPx - 2,
-                                y = curY,
-                                w = arrowW,
-                                h = rowH
-                            )
+                        addClippedHitbox(
+                            type = HudActionType.TOGGLE_NODE_FOLD,
+                            targetKey = "${row.recipeId}:${row.node.nodePath}",
+                            hx = x + indentPx - 2,
+                            hy = curY,
+                            hw = arrowW,
+                            hh = rowH
                         )
                     }
                     curY += rowH
                 }
             }
+        }
+        gui.disableScissor()
+
+        if (hudMaxScroll > 0) {
+            val sbX = x + boxW - 5
+            gui.fill(sbX, bodyTop, sbX + 3, bodyBottom, 0x661C2433)
+            val thumbH = max(14, (bodyViewH.toFloat() * bodyViewH / max(1, contentH)).roundToInt())
+            val thumbY = bodyTop + ((bodyViewH - thumbH).toFloat() * hudScrollOffset / max(1, hudMaxScroll)).roundToInt()
+            gui.fill(sbX, thumbY, sbX + 3, thumbY + thumbH, 0xCC64748B.toInt())
         }
     }
 
@@ -1020,6 +1068,16 @@ class RecipeTracker(
         for (box in containerHudHitboxes) {
             if (mx in box.x until (box.x + box.w) && my in box.y until (box.y + box.h)) {
                 when (box.type) {
+                    HudActionType.TOGGLE_ALL_FOLD -> {
+                        val allCollapsed = cachedHudPlans.all { it.recipe.skyblockId in hudCollapsedPins }
+                        if (allCollapsed) {
+                            hudCollapsedPins.clear()
+                        } else {
+                            cachedHudPlans.forEach { hudCollapsedPins.add(it.recipe.skyblockId) }
+                            hudExpandedNodes.clear()
+                        }
+                        hudScrollOffset = 0
+                    }
                     HudActionType.TOGGLE_PIN_FOLD -> {
                         if (box.targetKey in hudCollapsedPins) hudCollapsedPins.remove(box.targetKey)
                         else hudCollapsedPins.add(box.targetKey)
@@ -1042,6 +1100,19 @@ class RecipeTracker(
             }
         }
         return false
+    }
+
+    fun handleContainerHudScroll(mouseX: Double, mouseY: Double, verticalAmount: Double): Boolean {
+        if (hudMaxScroll <= 0) return true
+        val b = lastContainerHudBounds ?: return true
+        val mx = mouseX.roundToInt()
+        val my = mouseY.roundToInt()
+        if (mx in b[0] until (b[0] + b[2]) && my in b[1] until (b[1] + b[3])) {
+            val step = if (verticalAmount > 0) -16 else 16
+            hudScrollOffset = (hudScrollOffset + step).coerceIn(0, hudMaxScroll)
+            return false
+        }
+        return true
     }
 
     private fun renderHud(gui: GuiGraphicsExtractor, @Suppress("UNUSED_PARAMETER") delta: DeltaTracker) {

@@ -322,18 +322,10 @@ class ModConfigScreen(
         addRenderableWidget(
             Button.builder(Component.literal("GitHub")) {
                 Util.getPlatform().openUri(meta.repoUrl)
-            }.bounds(panelX + panelW - 86, panelY + 4, 46, 16).build()
-        )
-        addRenderableWidget(
-            Button.builder(Component.literal("Update")) {
-                setHeaderStatus("Checking...")
-                meta.onCheckUpdate { msg ->
-                    minecraft.execute { setHeaderStatus(msg) }
-                }
-            }.bounds(panelX + panelW - 36, panelY + 4, 30, 16).build()
+            }.bounds(panelX + panelW - pad - 50, panelY + 5, 48, 16).build()
         )
 
-        val btnY = contentTop + 2
+        val btnY = contentTop + 3
         addRenderableWidget(
             Button.builder(Component.literal("Search")) {
                 searchOpen = !searchOpen
@@ -344,11 +336,11 @@ class ModConfigScreen(
                 }
                 updateSearchVisibility()
                 scrollOffset = 0
-            }.bounds(contentX + contentW - 38, btnY, 36, 16).build()
+            }.bounds(contentX + contentW - 52, btnY, 48, 16).build()
         )
 
-        val boxW = min(145, max(85, contentW - 50))
-        val box = EditBox(font, contentX + contentW - 42 - boxW, btnY, boxW, 16, Component.literal("Search"))
+        val boxW = min(145, max(80, contentW - 64))
+        val box = EditBox(font, contentX + contentW - 56 - boxW, btnY, boxW, 16, Component.literal("Search"))
         box.setMaxLength(48)
         box.setHint(Component.literal("§7Search..."))
         box.value = searchQuery
@@ -625,14 +617,18 @@ class ModConfigScreen(
             }
 
             is ConfigOption.Action -> {
-                val btnW = min(76, w - 4)
+                val rawText = opt.buttonLabel()
+                val maxBoxW = max(20, w - 2)
+                val btnW = min(maxBoxW, max(76, font.width(rawText) + 12))
                 val btnX = x + (w - btnW) / 2
                 val hovered = mouseX in btnX until (btnX + btnW) && mouseY in y until (y + h)
                 val bg = if (hovered) 0xFF464A58.toInt() else 0xFF32343E.toInt()
                 val border = if (hovered) 0xFF9AA4B8.toInt() else 0xFF606472.toInt()
                 graphics.fill(btnX, y, btnX + btnW, y + h, bg)
                 graphics.outline(btnX, y, btnW, h, border)
-                graphics.centeredText(font, opt.buttonLabel(), btnX + btnW / 2, y + 4, 0xFFFFFFFF.toInt())
+                val maxLabelW = max(12, btnW - 8)
+                val shown = if (font.width(rawText) <= maxLabelW) rawText else font.plainSubstrByWidth(rawText, maxLabelW)
+                graphics.centeredText(font, shown, btnX + btnW / 2, y + 4, 0xFFFFFFFF.toInt())
             }
 
             is ConfigOption.Info -> {
