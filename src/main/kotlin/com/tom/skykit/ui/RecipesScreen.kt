@@ -6,6 +6,7 @@ import com.tom.skykit.CraftPlanNode
 import com.tom.skykit.IslandChestTracker
 import com.tom.skykit.RecipeKind
 import com.tom.skykit.RecipeTracker
+import com.tom.skykit.SkyBlockPriceService
 import com.tom.skykit.SkyKitConfig
 import com.tom.skykit.SkyKitScreens
 import com.tom.skykit.SkyblockRecipe
@@ -175,6 +176,7 @@ class RecipesScreen(
 
     override fun init() {
         recipes.loadRecipesAsync()
+        SkyBlockPriceService.refreshIfNeeded()
         catalogCache = storages.buildUnifiedCatalog(minecraft, islandChests)
         cachedPlan = null
         selectedRecipeId?.let { id ->
@@ -493,7 +495,23 @@ class RecipesScreen(
         val durTxt = if (selected.durationSeconds > 0) " | ${formatDuration(selected.durationSeconds)}" else ""
         graphics.text(font, trimText("${selected.kind.label}$durTxt | $statusTxt", titleMaxW), padX + 20, ry + 17, 0xFFAEC0D8.toInt())
 
-        val barY = ry + 31
+        val missingCost = plan.rawMaterials.sumOf { raw ->
+            if (raw.missing > 0L) raw.missing * (SkyBlockPriceService.priceFor(raw.skyblockId)?.unitPrice ?: 0.0) else 0.0
+        }
+        val productPrice = SkyBlockPriceService.priceFor(selected.skyblockId)
+        val priceParts = ArrayList<String>()
+        if (missingCost > 0.0) {
+            priceParts.add("§6Missing Cost: §e${SkyBlockPriceService.formatCoins(missingCost)}")
+        }
+        if (productPrice != null) {
+            val marketTotal = productPrice.unitPrice * targetAmount
+            priceParts.add("§7Buy (${productPrice.source.tag}): §e${SkyBlockPriceService.formatCoins(marketTotal)}")
+        }
+        var barY = ry + 31
+        if (priceParts.isNotEmpty()) {
+            graphics.text(font, trimText(priceParts.joinToString(" §8| "), innerW), padX, ry + 28, 0xFFFFFFFF.toInt())
+            barY = ry + 40
+        }
         val minusX = padX
         val minusHovered = mouseX in minusX until (minusX + 16) && mouseY in barY until (barY + 15)
         drawBevelBox(graphics, minusX, barY, 16, 15, if (minusHovered) 0xFF2A3244.toInt() else 0xFF1E2432.toInt(), 0xFF455168.toInt())
@@ -576,8 +594,12 @@ class RecipesScreen(
                 val tx = contentX + 19
                 val maxTw = max(35, rightLimit - tx)
                 val line1 = "$stColor §f${node.displayName} §7(§e${formatNum(node.totalStockCount)}§7/${formatNum(node.neededCount)})"
-                val srcHint = node.sources.firstOrNull()?.let { "${it.category.badgeColor}[${it.sourceLabel} x${formatNum(it.count.toLong())}]" }
+                val baseHint = node.sources.firstOrNull()?.let { "${it.category.badgeColor}[${it.sourceLabel} x${formatNum(it.count.toLong())}]" }
                     ?: if (node.recipeKind != null) "§8[${node.recipeKind.label} sub-step]" else "§8Not in storage"
+                val unitPriceTag = SkyBlockPriceService.priceFor(node.skyblockId)?.let { p ->
+                    " §8• §6${p.source.tag}: §e${SkyBlockPriceService.formatCoins(p.unitPrice)}"
+                } ?: ""
+                val srcHint = "$baseHint$unitPriceTag"
                 graphics.text(font, trimText(line1, maxTw), tx, curY + 4, 0xFFFFFFFF.toInt())
                 graphics.text(font, trimText(srcHint, maxTw), tx, curY + 14, 0xFFA2ABC0.toInt())
             }

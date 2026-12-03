@@ -75,6 +75,7 @@ object SkyKitMod : ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STARTED.register {
             AutoUpdater.checkAsync()
             SkyBlockInfoService.refreshMayorIfNeeded(force = true)
+            SkyBlockPriceService.refreshIfNeeded(force = true)
             recipes.loadRecipesAsync()
         }
 
@@ -205,6 +206,7 @@ object SkyKitMod : ClientModInitializer {
             collector.onWorldJoin()
             CrystalHollowsChestHelper.onWorldJoin()
             SkyBlockInfoService.refreshMayorIfNeeded()
+            SkyBlockPriceService.refreshIfNeeded()
             AutoUpdater.consumePendingNotification()?.let { ver ->
                 mc.gui.hud.chat.addClientSystemMessage(
                     Component.literal("§b[SkyKit]§f Update $ver downloaded! Active on next launch.")

@@ -2,6 +2,8 @@ package com.tom.skykit.ui
 
 import com.tom.skykit.IslandChestEntry
 import com.tom.skykit.IslandChestTracker
+import com.tom.skykit.PriceSource
+import com.tom.skykit.SkyBlockPriceService
 import com.tom.skykit.SkyKitScreens
 import com.tom.skykit.StorageFilterGroup
 import com.tom.skykit.StorageScanAudit
@@ -142,6 +144,7 @@ class IslandChestsScreen(
     }
 
     override fun init() {
+        SkyBlockPriceService.refreshIfNeeded()
         refreshCatalog(force = true)
 
         val px = panelX
@@ -489,6 +492,14 @@ class IslandChestsScreen(
         graphics.text(font, trimText(countSummary, nameMaxW), nameX, dy + 17, 0xFFAEC0D8.toInt())
 
         var listTop = dy + 31
+        SkyBlockPriceService.priceFor(selected.skyblockId)?.let { price ->
+            val shown = if (sourceFilter == StorageFilterGroup.ALL) selected.totalCount else filteredCnt
+            val totalVal = price.unitPrice * shown.coerceAtLeast(1)
+            val sellBit = price.sellPrice?.takeIf { it > 0.0 }?.let { " §8(Sell ${SkyBlockPriceService.formatCoins(it)})" } ?: ""
+            val priceLine = "§6Price: §e${SkyBlockPriceService.formatCoins(price.unitPrice)} §7(${price.source.tag})$sellBit §8| §aVal: §6${SkyBlockPriceService.formatCoins(totalVal)}"
+            graphics.text(font, trimText(priceLine, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
+            listTop = dy + 40
+        }
         if (selected.islandChestKeys.isNotEmpty()) {
             val allBtnH = 17
             val allBtnHovered = mouseX in padX until (padX + innerW) && mouseY in listTop until (listTop + allBtnH)
@@ -641,6 +652,17 @@ class IslandChestsScreen(
             "§bSkyKit ${sourceFilter.label}: §e${formatNum(shownCount)} §7(Total: ${formatNum(item.totalCount)})"
         }
         lines.add(Component.literal(totalLine))
+        SkyBlockPriceService.priceFor(item.skyblockId)?.let { price ->
+            val qty = (if (sourceFilter == StorageFilterGroup.ALL) item.totalCount else shownCount).coerceAtLeast(1)
+            val stackVal = price.unitPrice * qty
+            val label = when (price.source) {
+                PriceSource.BAZAAR -> "BZ Buy ${SkyBlockPriceService.formatCoins(price.unitPrice)}" +
+                    (price.sellPrice?.takeIf { it > 0.0 }?.let { " / Sell ${SkyBlockPriceService.formatCoins(it)}" } ?: "")
+                PriceSource.AH -> "AH LBIN ${SkyBlockPriceService.formatCoins(price.unitPrice)}"
+                PriceSource.NPC -> "NPC Sell ${SkyBlockPriceService.formatCoins(price.unitPrice)}"
+            }
+            lines.add(Component.literal("§6Price: §e$label §8| §aStack: §6${SkyBlockPriceService.formatCoins(stackVal)} coins"))
+        }
         item.sources.take(5).forEach { src ->
             lines.add(Component.literal("  ${src.category.badgeColor}[${src.sourceLabel}] §7x${formatNum(src.count)}"))
         }

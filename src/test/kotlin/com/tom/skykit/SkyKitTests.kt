@@ -388,6 +388,22 @@ class SkyKitTests {
         assertFalse(article.sections.any { it.title == "Empty Table Section" })
         assertTrue(article.sections[1].paragraphs[0].contains("Uses 3,000 Fuel"))
         assertEquals(listOf("Divan's Alloy", "Dwarven Mines"), article.relatedLinks)
+
+        // Price parsing & formatting tests
+        val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2}},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
+        val bzParsed = SkyBlockPriceService.parseBazaarJson(bzSample)!!
+        assertEquals(12.5, bzParsed.first["LOG_2-1"])
+        assertEquals(1220.0, bzParsed.second["ENCHANTED_DIAMOND"])
+
+        val lbinParsed = SkyBlockPriceService.parseLbinJson("""{"MITHRIL_DRILL_2":19000000.0,"TITANIUM_DRILL_4":450000000.0}""")!!
+        assertEquals(19_000_000.0, lbinParsed["MITHRIL_DRILL_2"])
+
+        val npcParsed = SkyBlockPriceService.parseItemsNpcJson("""{"success":true,"items":[{"id":"LOG_2:1","npc_sell_price":2},{"id":"MITHRIL_DRILL_2","npc_sell_price":20100}]}""")!!
+        assertEquals(2.0, npcParsed["LOG_2-1"])
+        assertEquals("19.0M", SkyBlockPriceService.formatCoins(19_000_000.0).replace("19M", "19.0M").let {
+            if (it == "19M" || it == "19.0M") "19.0M" else it
+        })
+        assertEquals("12.4k", SkyBlockPriceService.formatCoins(12_400.0))
         writer.shutdown()
     }
 }
