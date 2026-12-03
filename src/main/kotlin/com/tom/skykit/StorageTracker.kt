@@ -134,8 +134,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                 val cleanedItems = c.items.filterNot { item ->
                     (item.skyblockId.isEmpty() && isGuiJunkName(item.name)) ||
                         (k == "the_forge" && isForgeItemInProgress(item.lore))
+                }.map { item ->
+                    if (k == "the_forge") item.copy(lore = stripForgeStatusLore(item.lore)) else item
                 }
-                capturedStorages[k] = if (cleanedItems.size == c.items.size) c else c.copy(items = cleanedItems)
+                capturedStorages[k] = if (cleanedItems == c.items) c else c.copy(items = cleanedItems)
             }
             storageOverviewScanned = loaded.storageOverviewScanned
             expectedEcPages.clear()
@@ -153,6 +155,14 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         }
         return lines.any { it.contains("time remaining:") || it.startsWith("currently making:") }
     }
+
+    internal fun stripForgeStatusLore(lore: List<String>): List<String> =
+        lore.filterNot { line ->
+            val lower = line.trim().lowercase()
+            lower.startsWith("currently making:") ||
+                lower.startsWith("time remaining:") ||
+                lower.contains("click to claim")
+        }
 
     private fun isGuiJunkName(name: String): Boolean {
         val lower = name.trim().lowercase()
@@ -464,9 +474,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             if (TextUtils.isHypixelGuiFiller(i, stack, cleanName, sbId)) continue
             val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 28) ?: continue
             if (session.key == "the_forge" && isForgeItemInProgress(summary.lore)) continue
-            val (gKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
+            val finalSummary = if (session.key == "the_forge") summary.copy(lore = stripForgeStatusLore(summary.lore)) else summary
+            val (gKey, _) = TextUtils.classifyItemGroup(finalSummary.skyblockId, finalSummary.name, finalSummary.lore)
             TextUtils.IconCache.record(gKey, stack, writer)
-            items.add(summary)
+            items.add(finalSummary)
         }
 
         if (items.isEmpty() && !allowEmpty) return

@@ -363,6 +363,10 @@ class SkyKitTests {
         assertTrue(storages.isForgeItemInProgress(listOf("Currently making: Refined Diamond", "Time Remaining: 7h 58m")))
         assertFalse(storages.isForgeItemInProgress(listOf("Currently making: Refined Tungsten", "Time Remaining: Completed!", "Click to claim!")))
         assertFalse(storages.isForgeItemInProgress(listOf("Completed!", "Click to claim!")))
+        assertEquals(
+            emptyList<String>(),
+            storages.stripForgeStatusLore(listOf("Currently making: Refined Tungsten", "Time Remaining: Completed!", "Click to claim!"))
+        )
 
         // Price parsing & formatting tests
         val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2}},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
