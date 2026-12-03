@@ -110,6 +110,15 @@ class IslandChestsScreen(
     private var cachedTooltipLines: List<Component> = emptyList()
     private var cachedFilterKey = ""
     private var cachedFilteredItems: List<UnifiedStorageItem> = emptyList()
+    private var cachedSlotCounts: IntArray = IntArray(0)
+    private var cachedSlotLabels: Array<String> = emptyArray()
+    private var cachedSlotLabelWidths: FloatArray = FloatArray(0)
+    private var cachedScanKey = ""
+    private var cachedScanMsg = ""
+    private var cachedScanHoverLines: List<String> = emptyList()
+    private val pendingDrawIndices = ArrayList<Int>(128)
+    private val pendingDrawRightX = ArrayList<Float>(128)
+    private val pendingDrawBottomY = ArrayList<Float>(128)
 
     private var gridMaxScroll = 0
     private var detailMaxScroll = 0
@@ -275,8 +284,13 @@ class IslandChestsScreen(
     }
 
     private fun drawBevelBox(graphics: GuiGraphicsExtractor, x: Int, y: Int, w: Int, h: Int, bg: Int, border: Int) {
-        graphics.fill(x, y, x + w, y + h, bg)
-        graphics.outline(x, y, w, h, border)
+        if ((bg ushr 24) == 0xFF) {
+            graphics.fill(x, y, x + w, y + h, border)
+            graphics.fill(x + 1, y + 1, x + w - 1, y + h - 1, bg)
+        } else {
+            graphics.fill(x, y, x + w, y + h, bg)
+            graphics.outline(x, y, w, h, border)
+        }
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
@@ -371,12 +385,18 @@ class IslandChestsScreen(
                 if (alertHover) 0xFF3E2D12.toInt() else 0xFF2D210E.toInt(),
                 if (alertHover) 0xFFFFCA45.toInt() else 0xFFB8862B.toInt()
             )
-            val summaryMsg = "§e⚠ Incomplete scan (${scanAudit.missingItems.size}) §7- ${scanAudit.missingItems.first()}"
-            graphics.text(font, trimText(summaryMsg, aw - 8), ax + 4, ay + 4, 0xFFFFE082.toInt())
+            val scanKey = "$catalogLoadedAtMs:${scanAudit.missingItems.size}:${aw - 8}"
+            if (scanKey != cachedScanKey) {
+                cachedScanKey = scanKey
+                val summaryMsg = "§e⚠ Incomplete scan (${scanAudit.missingItems.size}) §7- ${scanAudit.missingItems.first()}"
+                cachedScanMsg = trimText(summaryMsg, aw - 8)
+                cachedScanHoverLines = scanAudit.missingItems.map { "§7• §f$it" } + "§8Open these menus/chests to complete your index."
+            }
+            graphics.text(font, cachedScanMsg, ax + 4, ay + 4, 0xFFFFE082.toInt())
             if (alertHover) {
                 tooltip = PendingTooltip.Custom(
                     title = "§e⚠ Unscanned Storage",
-                    lines = scanAudit.missingItems.map { "§7• §f$it" } + "§8Open these menus/chests to complete your index."
+                    lines = cachedScanHoverLines
                 )
             }
             gridTopOffset = alertH + 4
@@ -392,7 +412,9 @@ class IslandChestsScreen(
         val gridStartX = innerX + max(0, (innerW - gridUsedW) / 2)
 
         val inGrid = mouseX in gx until (gx + gw) && mouseY in (gy + gridTopOffset) until (gy + gh)
-        val pendingCounts = ArrayList<PendingSlotCount>()
+        pendingDrawIndices.clear()
+        pendingDrawRightX.clear()
+        pendingDrawBottomY.clear()
 
         graphics.enableScissor(gx + 1, gy + 1 + gridTopOffset, gx + gw - 1, gy + gh - 1)
 
@@ -404,19 +426,25 @@ class IslandChestsScreen(
             gridMaxScroll = max(0, totalH - innerH)
             if (gridScrollOffset > gridMaxScroll) gridScrollOffset = gridMaxScroll
 
-            for ((idx, item) in items.withIndex()) {
+            val firstRow = max(0, (gridScrollOffset - 22) / slotStride)
+            val lastRow = min(totalRows - 1, (gridScrollOffset + (gy + gh - innerY)) / slotStride)
+            val startIdx = firstRow * cols
+            val endIdx = min(items.size, (lastRow + 1) * cols)
+            val slotBoxSize = 22
+            val clipTop = gy + 1 + gridTopOffset
+            val clipBot = gy + gh - 1
+
+            for (idx in startIdx until endIdx) {
+                val item = items[idx]
                 val col = idx % cols
                 val row = idx / cols
                 val sx = gridStartX + col * slotStride
                 val sy = innerY + row * slotStride - gridScrollOffset
-                val slotBoxSize = 22
-
-                if (sy + slotBoxSize < gy + gridTopOffset || sy > gy + gh) continue
 
                 val isSelected = item.groupKey == activeKey
                 val isHovered = inGrid &&
                     mouseX in sx until (sx + slotBoxSize) &&
-                    mouseY in max(gy + 1 + gridTopOffset, sy) until min(gy + gh - 1, sy + slotBoxSize)
+                    mouseY in max(clipTop, sy) until min(clipBot, sy + slotBoxSize)
 
                 val bgColor = when {
                     isSelected -> 0xFF1A3A47.toInt()
@@ -436,32 +464,29 @@ class IslandChestsScreen(
                     graphics.itemDecorations(font, icon, sx + 3, sy + 3, "")
                 }
 
-                val shownCount = item.countForFilter(sourceFilter)
-                pendingCounts.add(
-                    PendingSlotCount(
-                        text = formatCompactCount(shownCount),
-                        rightX = (sx + slotBoxSize - 2).toFloat(),
-                        bottomY = (sy + slotBoxSize - 2).toFloat()
-                    )
-                )
+                pendingDrawIndices.add(idx)
+                pendingDrawRightX.add((sx + slotBoxSize - 2).toFloat())
+                pendingDrawBottomY.add((sy + slotBoxSize - 2).toFloat())
                 slotHitboxes.add(SlotHitbox(item.groupKey, sx, sy, slotBoxSize))
 
                 if (isHovered) {
-                    tooltip = PendingTooltip.NativeItem(icon, item, shownCount)
+                    tooltip = PendingTooltip.NativeItem(icon, item, cachedSlotCounts[idx])
                 }
             }
 
-            if (pendingCounts.isNotEmpty()) {
+            if (pendingDrawIndices.isNotEmpty()) {
                 graphics.nextStratum()
                 val scale = 0.62f
-                for (lbl in pendingCounts) {
-                    val w = font.width(lbl.text) * scale
-                    val tx = lbl.rightX - w
-                    val ty = lbl.bottomY - font.lineHeight * scale
+                val scaledLineH = font.lineHeight * scale
+                for (i in 0 until pendingDrawIndices.size) {
+                    val slotIdx = pendingDrawIndices[i]
+                    val label = cachedSlotLabels[slotIdx]
+                    val tx = pendingDrawRightX[i] - cachedSlotLabelWidths[slotIdx]
+                    val ty = pendingDrawBottomY[i] - scaledLineH
                     graphics.pose().pushMatrix()
                     graphics.pose().translate(tx, ty)
                     graphics.pose().scale(scale, scale)
-                    graphics.text(font, lbl.text, 0, 0, 0xFFFFFFFF.toInt(), true)
+                    graphics.text(font, label, 0, 0, 0xFFFFFFFF.toInt(), true)
                     graphics.pose().popMatrix()
                 }
             }
@@ -889,7 +914,23 @@ class IslandChestsScreen(
         val key = "$catalogLoadedAtMs:${sourceFilter.name}:${sortMode.name}:$query"
         if (key != cachedFilterKey) {
             cachedFilterKey = key
-            cachedFilteredItems = filteredAndSortedUnified(items, query)
+            val list = filteredAndSortedUnified(items, query)
+            cachedFilteredItems = list
+            val n = list.size
+            val counts = IntArray(n)
+            val labels = Array(n) { "" }
+            val widths = FloatArray(n)
+            val scale = 0.62f
+            for (i in 0 until n) {
+                val cnt = list[i].countForFilter(sourceFilter)
+                val txt = formatCompactCount(cnt)
+                counts[i] = cnt
+                labels[i] = txt
+                widths[i] = font.width(txt) * scale
+            }
+            cachedSlotCounts = counts
+            cachedSlotLabels = labels
+            cachedSlotLabelWidths = widths
         }
         return cachedFilteredItems
     }

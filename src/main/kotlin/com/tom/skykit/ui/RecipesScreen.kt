@@ -281,8 +281,13 @@ class RecipesScreen(
     }
 
     private fun drawBevelBox(graphics: GuiGraphicsExtractor, x: Int, y: Int, w: Int, h: Int, bg: Int, border: Int) {
-        graphics.fill(x, y, x + w, y + h, bg)
-        graphics.outline(x, y, w, h, border)
+        if ((bg ushr 24) == 0xFF) {
+            graphics.fill(x, y, x + w, y + h, border)
+            graphics.fill(x + 1, y + 1, x + w - 1, y + h - 1, bg)
+        } else {
+            graphics.fill(x, y, x + w, y + h, bg)
+            graphics.outline(x, y, w, h, border)
+        }
     }
 
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
@@ -388,45 +393,46 @@ class RecipesScreen(
             graphics.centeredText(font, "No recipes found", lx + lw / 2, ly + lh / 2 - 4, 0xFF8C95A8.toInt())
         } else {
             val rowH = 22
-            val totalH = items.size * (rowH + 2)
+            val stride = rowH + 2
+            val totalH = items.size * stride
             listMaxScroll = max(0, totalH - innerH)
             if (listScrollOffset > listMaxScroll) listScrollOffset = listMaxScroll
 
-            var curY = innerY - listScrollOffset
-            for (r in items) {
-                if (curY + rowH >= ly && curY <= ly + lh) {
-                    val isSelected = selected?.skyblockId == r.skyblockId
-                    val hovered = inPane && mouseX in innerX until (innerX + innerW) &&
-                        mouseY in max(ly + 1, curY) until min(ly + lh - 1, curY + rowH)
-                    val bg = when {
-                        isSelected -> 0xFF1A3A47.toInt()
-                        hovered -> 0xFF222736.toInt()
-                        else -> 0xFF1B1F2A.toInt()
-                    }
-                    val border = when {
-                        isSelected -> 0xFF00DCF5.toInt()
-                        hovered -> 0xFF56637D.toInt()
-                        else -> 0xFF2B3140.toInt()
-                    }
-                    drawBevelBox(graphics, innerX, curY, innerW, rowH, bg, border)
-
-                    val icon = TextUtils.IconCache.resolve(r.skyblockId, r.skyblockId, r.displayName, r.mcItemId)
-                    graphics.item(icon, innerX + 3, curY + 3)
-
-                    val kindTag = if (r.kind == RecipeKind.FORGE) "§6Forge" else "§7Craft"
-                    val kindW = font.width(kindTag) + 6
-                    val pinPrefix = when {
-                        recipes.isInHud(r.skyblockId) -> "§bHUD §e★ "
-                        recipes.isPinned(r.skyblockId) -> "§e★ "
-                        else -> ""
-                    }
-                    val textMaxW = max(40, innerW - 26 - kindW)
-                    graphics.text(font, trimText("$pinPrefix§f${r.displayName}", textMaxW), innerX + 22, curY + 7, 0xFFFFFFFF.toInt())
-                    graphics.text(font, kindTag, innerX + innerW - kindW + 1, curY + 7, 0xFFFFFFFF.toInt())
-
-                    recipeHitboxes.add(RecipeRowHitbox(r, innerX, curY, innerW, rowH))
+            val firstIdx = max(0, (listScrollOffset - rowH) / stride)
+            val lastIdx = min(items.size - 1, (listScrollOffset + innerH + rowH) / stride)
+            for (idx in firstIdx..lastIdx) {
+                val r = items[idx]
+                val curY = innerY + idx * stride - listScrollOffset
+                val isSelected = selected?.skyblockId == r.skyblockId
+                val hovered = inPane && mouseX in innerX until (innerX + innerW) &&
+                    mouseY in max(ly + 1, curY) until min(ly + lh - 1, curY + rowH)
+                val bg = when {
+                    isSelected -> 0xFF1A3A47.toInt()
+                    hovered -> 0xFF222736.toInt()
+                    else -> 0xFF1B1F2A.toInt()
                 }
-                curY += rowH + 2
+                val border = when {
+                    isSelected -> 0xFF00DCF5.toInt()
+                    hovered -> 0xFF56637D.toInt()
+                    else -> 0xFF2B3140.toInt()
+                }
+                drawBevelBox(graphics, innerX, curY, innerW, rowH, bg, border)
+
+                val icon = TextUtils.IconCache.resolve(r.skyblockId, r.skyblockId, r.displayName, r.mcItemId)
+                graphics.item(icon, innerX + 3, curY + 3)
+
+                val kindTag = if (r.kind == RecipeKind.FORGE) "§6Forge" else "§7Craft"
+                val kindW = font.width(kindTag) + 6
+                val pinPrefix = when {
+                    recipes.isInHud(r.skyblockId) -> "§bHUD §e★ "
+                    recipes.isPinned(r.skyblockId) -> "§e★ "
+                    else -> ""
+                }
+                val textMaxW = max(40, innerW - 26 - kindW)
+                graphics.text(font, trimText("$pinPrefix§f${r.displayName}", textMaxW), innerX + 22, curY + 7, 0xFFFFFFFF.toInt())
+                graphics.text(font, kindTag, innerX + innerW - kindW + 1, curY + 7, 0xFFFFFFFF.toInt())
+
+                recipeHitboxes.add(RecipeRowHitbox(r, innerX, curY, innerW, rowH))
             }
         }
 
