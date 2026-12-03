@@ -182,12 +182,22 @@ class SkyKitPhoneScreen(
         val listY = bannerY + bannerH + 10
         val listW = pw - 18
         val bottomAreaH = 42
-        val availH = max(130, ph - (listY - py) - bottomAreaH)
-        val gap = 6
-        val tileH = ((availH - (apps.size - 1) * gap) / apps.size).coerceIn(32, 44)
+        val visibleApps = if (onSb) apps else apps.filter { it.id == "settings" }
+        var curListY = listY
+        if (!onSb) {
+            val infoH = 44
+            drawBevel(graphics, listX, curListY, listW, infoH, 0xFF151A26.toInt(), 0xFF2B3447.toInt())
+            graphics.centeredText(font, "§eNot in Hypixel SkyBlock", listX + listW / 2, curListY + 11, 0xFFFFD155.toInt())
+            graphics.centeredText(font, "§7Join SkyBlock to use apps", listX + listW / 2, curListY + 24, 0xFF9BA8BE.toInt())
+            curListY += infoH + 10
+        }
 
-        for ((idx, app) in apps.withIndex()) {
-            val ty = listY + idx * (tileH + gap)
+        val availH = max(44, ph - (curListY - py) - bottomAreaH)
+        val gap = 6
+        val tileH = ((availH - (visibleApps.size - 1) * gap) / visibleApps.size).coerceIn(32, 44)
+
+        for ((idx, app) in visibleApps.withIndex()) {
+            val ty = curListY + idx * (tileH + gap)
             val hovered = mouseX in listX until (listX + listW) && mouseY in ty until (ty + tileH)
 
             val bg = if (hovered) 0xFF232B3D.toInt() else 0xFF181D2B.toInt()

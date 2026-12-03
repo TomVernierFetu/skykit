@@ -364,6 +364,8 @@ class SkyKitTests {
             "Acacia Minion",
             SkyKitWikiService.extractPageTitle("https://hypixelskyblock.minecraft.wiki/w/Acacia_Minion")
         )
+        val wikiUri = java.net.URI.create(SkyKitWikiService.buildArticleQueryUrl("Titanium Drill DR-X655"))
+        assertTrue(wikiUri.toString().contains("prop=extracts%7Clinks"))
 
         val sampleExtract = """
             The Drill is a LEGENDARY item.

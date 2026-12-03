@@ -103,7 +103,7 @@ object SkyKitWikiService {
     }
 
     private fun searchSync(query: String): List<WikiSearchHit> {
-        val enc = URLEncoder.encode(query, StandardCharsets.UTF_8)
+        val enc = URLEncoder.encode(query, StandardCharsets.UTF_8).replace("+", "%20")
         val uri = URI.create("$API_BASE?action=opensearch&search=$enc&limit=14&format=json")
         val req = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(7))
@@ -126,9 +126,13 @@ object SkyKitWikiService {
         return out
     }
 
+    internal fun buildArticleQueryUrl(pageTitle: String): String {
+        val enc = URLEncoder.encode(pageTitle.replace(' ', '_'), StandardCharsets.UTF_8).replace("+", "%20")
+        return "$API_BASE?action=query&titles=$enc&prop=extracts%7Clinks&explaintext=1&plnamespace=0&pllimit=40&redirects=1&format=json"
+    }
+
     private fun fetchArticleSync(pageTitle: String): WikiArticle? {
-        val enc = URLEncoder.encode(pageTitle.replace(' ', '_'), StandardCharsets.UTF_8)
-        val uri = URI.create("$API_BASE?action=query&titles=$enc&prop=extracts|links&explaintext=1&plnamespace=0&pllimit=40&redirects=1&format=json")
+        val uri = URI.create(buildArticleQueryUrl(pageTitle))
         val req = HttpRequest.newBuilder(uri)
             .timeout(Duration.ofSeconds(8))
             .header("User-Agent", "SkyKit/1.0")

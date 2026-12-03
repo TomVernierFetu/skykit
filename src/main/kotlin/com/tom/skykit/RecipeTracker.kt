@@ -907,17 +907,23 @@ class RecipeTracker(
         }
 
         val boxW = min(246, maxContentW + 12)
+        val gripH = 12
         val rowH = 12
         val headerGap = 3
         val headerCount = rows.count { it is HudRenderRow.Header }
-        val boxH = rows.size * rowH + max(0, headerCount - 1) * headerGap + 8
+        val boxH = gripH + rows.size * rowH + max(0, headerCount - 1) * headerGap + 7
         val (x, y) = resolveHudPosition(mc, boxW, boxH)
         lastContainerHudBounds = intArrayOf(x, y, boxW, boxH)
 
         gui.fill(x, y, x + boxW, y + boxH, 0xCC10131A.toInt())
         gui.outline(x, y, boxW, boxH, 0xFF3E4B63.toInt())
 
-        var curY = y + 4
+        // Barre de prise superieure pour glisser-deposer facilement
+        val gripHover = mouseX in x until (x + boxW) && mouseY in y until (y + gripH)
+        gui.fill(x + 1, y + 1, x + boxW - 1, y + gripH, if (gripHover) 0xFF232C3E.toInt() else 0xFF151923.toInt())
+        gui.text(font, "§7⋮⋮ Recipes §8(drag here)", x + 6, y + 2, 0xFFFFFFFF.toInt(), false)
+
+        var curY = y + gripH + 2
         var firstHeader = true
         for (row in rows) {
             when (row) {
@@ -951,16 +957,18 @@ class RecipeTracker(
                     val titleMaxW = max(24, statusX - (x + 15) - 3)
                     val trimmedTitle = trimHudText(mc, "§6${row.title}", titleMaxW)
                     gui.text(font, trimmedTitle, x + 15, curY + 2, 0xFFFFFFFF.toInt(), true)
-                    containerHudHitboxes.add(HudHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, max(18, xMinus - x - 4), rowH))
+                    // Zone de pliage limitee uniquement a la fleche pour laisser le reste deplacable
+                    containerHudHitboxes.add(HudHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, 13, rowH))
                     curY += rowH
                 }
                 is HudRenderRow.Node -> {
                     val indentPx = 6 + min(row.node.depth, 3) * 8
                     val maxTw = max(24, boxW - indentPx - 6)
                     val txt = trimHudText(mc, row.label, maxTw)
-                    val hovered = row.node.hasChildren && mouseX in x until (x + boxW) && mouseY in curY until (curY + rowH)
-                    if (hovered) {
-                        gui.fill(x + 3, curY, x + boxW - 3, curY + rowH - 1, 0x443B4A66.toInt())
+                    val arrowW = 14
+                    val arrowHover = row.node.hasChildren && mouseX in (x + indentPx - 2) until (x + indentPx + arrowW) && mouseY in curY until (curY + rowH)
+                    if (arrowHover) {
+                        gui.fill(x + indentPx - 2, curY, x + indentPx + arrowW, curY + rowH - 1, 0x553B4A66.toInt())
                     }
                     gui.text(font, txt, x + indentPx, curY + 2, 0xFFFFFFFF.toInt(), true)
                     if (row.node.hasChildren) {
@@ -968,9 +976,9 @@ class RecipeTracker(
                             HudHitbox(
                                 type = HudActionType.TOGGLE_NODE_FOLD,
                                 targetKey = "${row.recipeId}:${row.node.nodePath}",
-                                x = x + 3,
+                                x = x + indentPx - 2,
                                 y = curY,
-                                w = boxW - 6,
+                                w = arrowW,
                                 h = rowH
                             )
                         )

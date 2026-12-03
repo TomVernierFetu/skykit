@@ -92,7 +92,7 @@ object SkyKitScreens {
 
     fun createConfigScreen(parent: Screen?, initialCategoryId: String? = null): Screen {
         val cfg = SkyKitConfig.data
-        var updateBadge = AutoUpdater.downloadedVersion?.let { "Update $it ready" } ?: currentVersion()
+        var updateBadge = AutoUpdater.downloadedVersion?.let { "Ready: ${it.substringBefore('+')}" } ?: currentVersion()
 
         val categories = listOf(
             ConfigCategory(
@@ -451,8 +451,8 @@ object SkyKitScreens {
                                 updateBadge = "Checking..."
                                 AutoUpdater.checkAsync { msg ->
                                     Minecraft.getInstance().execute {
-                                        updateBadge = AutoUpdater.downloadedVersion?.let { "Update $it ready" }
-                                            ?: if (msg.contains("up to date", ignoreCase = true)) "Up to date" else "Error"
+                                        updateBadge = AutoUpdater.downloadedVersion?.let { "Ready: ${it.substringBefore('+')}" }
+                                            ?: if (msg.contains("up to date", ignoreCase = true)) "Up to date" else "Failed"
                                     }
                                 }
                             }
@@ -528,5 +528,6 @@ object SkyKitScreens {
     }
 
     private fun currentVersion(): String =
-        FabricLoader.getInstance().getModContainer("skykit").orElse(null)?.metadata?.version?.friendlyString ?: "dev"
+        (FabricLoader.getInstance().getModContainer("skykit").orElse(null)?.metadata?.version?.friendlyString ?: "dev")
+            .substringBefore('+')
 }

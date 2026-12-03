@@ -636,11 +636,15 @@ class ModConfigScreen(
             }
 
             is ConfigOption.Info -> {
-                val btnW = min(92, w - 4)
+                val rawText = opt.badgeProvider()
+                val maxBoxW = max(20, w - 2)
+                val btnW = min(maxBoxW, max(92, font.width(rawText) + 10))
                 val btnX = x + (w - btnW) / 2
                 graphics.fill(btnX, y, btnX + btnW, y + h, 0xFF20222B.toInt())
                 graphics.outline(btnX, y, btnW, h, 0xFF3A3E4E.toInt())
-                graphics.centeredText(font, opt.badgeProvider(), btnX + btnW / 2, y + 4, 0xFF66EE99.toInt())
+                val maxLabelW = max(12, btnW - 8)
+                val shown = if (font.width(rawText) <= maxLabelW) rawText else font.plainSubstrByWidth(rawText, maxLabelW)
+                graphics.centeredText(font, shown, btnX + btnW / 2, y + 4, 0xFF66EE99.toInt())
             }
 
             is ConfigOption.Cycle -> {
