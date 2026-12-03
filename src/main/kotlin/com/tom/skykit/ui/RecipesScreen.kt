@@ -137,8 +137,15 @@ class RecipesScreen(
     private var planMaxScroll = 0
 
     private var catalogCache: List<UnifiedStorageItem> = emptyList()
+    private var cachedFilterKey = ""
+    private var cachedFilteredRecipes: List<SkyblockRecipe> = emptyList()
     private var cachedPlan: CraftPlan? = null
     private var cachedPlanKey = ""
+
+    private var leftSbBounds: IntArray? = null
+    private var rightSbBounds: IntArray? = null
+    private var draggingScrollSide = 0
+    private var scrollDragGrabY = 0.0
 
     private var searchBox: EditBox? = null
     private var clearBtn: Button? = null
@@ -308,9 +315,10 @@ class RecipesScreen(
         plusBtnBounds = null
         expandCollapseBtnBounds = null
         hideReadyBtnBounds = null
+        leftSbBounds = null
+        rightSbBounds = null
 
-        val allRecipes = recipes.allRecipes()
-        val filtered = filterRecipes(allRecipes)
+        val filtered = cachedOrFilterRecipes()
         val selected = filtered.firstOrNull { it.skyblockId == selectedRecipeId }
             ?: selectedRecipeId?.let { recipes.recipeFor(it) }
             ?: filtered.firstOrNull()
@@ -320,6 +328,15 @@ class RecipesScreen(
         renderLeftList(graphics, filtered, selected, hoverMouseX, hoverMouseY)
         renderRightPlan(graphics, selected, hoverMouseX, hoverMouseY)
         hudReplaceTargetId?.let { renderHudReplacePopup(graphics, it, mouseX, mouseY) }
+    }
+
+    private fun cachedOrFilterRecipes(): List<SkyblockRecipe> {
+        val key = "${recipes.repoGeneration}:${recipes.pinRevision}:$pinnedOnly:${kindFilter.name}:$searchQuery"
+        if (key != cachedFilterKey) {
+            cachedFilterKey = key
+            cachedFilteredRecipes = filterRecipes(recipes.allRecipes())
+        }
+        return cachedFilteredRecipes
     }
 
     private fun filterRecipes(all: List<SkyblockRecipe>): List<SkyblockRecipe> {
@@ -414,7 +431,7 @@ class RecipesScreen(
 
         if (listMaxScroll > 0) {
             val totalH = max(1, items.size * 24)
-            drawScrollbar(graphics, lx + lw - 6, innerY, innerH, listScrollOffset, listMaxScroll, totalH)
+            drawScrollbar(graphics, 1, lx + lw - 6, innerY, innerH, listScrollOffset, listMaxScroll, totalH, mouseX, mouseY)
         }
     }
 
@@ -658,7 +675,7 @@ class RecipesScreen(
         graphics.disableScissor()
 
         if (planMaxScroll > 0) {
-            drawScrollbar(graphics, padX + innerW - 5, listTop + 3, listHeight - 6, planScrollOffset, planMaxScroll, max(1, totalH))
+            drawScrollbar(graphics, 2, padX + innerW - 5, listTop + 3, listHeight - 6, planScrollOffset, planMaxScroll, max(1, totalH), mouseX, mouseY)
         }
     }
 
@@ -690,11 +707,59 @@ class RecipesScreen(
         return if (h > 0) "${h}h ${m}m" else "${m}m"
     }
 
-    private fun drawScrollbar(graphics: GuiGraphicsExtractor, barX: Int, trackY: Int, trackH: Int, scroll: Int, maxVal: Int, totalH: Int) {
+    private fun drawScrollbar(
+        graphics: GuiGraphicsExtractor,
+        side: Int,
+        barX: Int,
+        trackY: Int,
+        trackH: Int,
+        scroll: Int,
+        maxVal: Int,
+        totalH: Int,
+        mouseX: Int,
+        mouseY: Int
+    ) {
         val barH = max(18, (trackH.toFloat() / totalH.toFloat() * trackH).roundToInt()).coerceAtMost(trackH)
         val barY = trackY + ((scroll.toFloat() / maxVal.toFloat()) * (trackH - barH)).roundToInt()
+        val active = draggingScrollSide == side ||
+            (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
         graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF23242C.toInt())
-        graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
+        graphics.fill(barX, barY, barX + 3, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
+        val bounds = intArrayOf(barX, trackY, trackH, barY, barH, maxVal)
+        if (side == 1) leftSbBounds = bounds else rightSbBounds = bounds
+    }
+
+    private fun tryGrabScrollbar(side: Int, bounds: IntArray?, mx: Double, my: Double): Boolean {
+        if (bounds == null) return false
+        val barX = bounds[0]
+        val trackY = bounds[1]
+        val trackH = bounds[2]
+        val thumbY = bounds[3]
+        val thumbH = bounds[4]
+        if (mx !in (barX - 4).toDouble()..(barX + 7).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
+            return false
+        }
+        draggingScrollSide = side
+        if (my in thumbY.toDouble()..(thumbY + thumbH).toDouble()) {
+            scrollDragGrabY = my - thumbY
+        } else {
+            scrollDragGrabY = thumbH / 2.0
+            applyScrollbarDrag(side, my)
+        }
+        return true
+    }
+
+    private fun applyScrollbarDrag(side: Int, my: Double) {
+        val bounds = if (side == 1) leftSbBounds else rightSbBounds
+        if (bounds == null) return
+        val trackY = bounds[1]
+        val trackH = bounds[2]
+        val thumbH = bounds[4]
+        val maxVal = bounds[5]
+        val span = (trackH - thumbH).coerceAtLeast(1)
+        val relY = (my - scrollDragGrabY - trackY).coerceIn(0.0, span.toDouble())
+        val target = ((relY / span.toDouble()) * maxVal).roundToInt().coerceIn(0, maxVal)
+        if (side == 1) listScrollOffset = target else planScrollOffset = target
     }
 
     private fun renderHudReplacePopup(graphics: GuiGraphicsExtractor, targetId: String, mouseX: Int, mouseY: Int) {
@@ -773,6 +838,12 @@ class RecipesScreen(
         }
 
         if (super.mouseClicked(event, doubleClick)) return true
+
+        if (event.button() == 0) {
+            if (tryGrabScrollbar(1, leftSbBounds, mx, my) || tryGrabScrollbar(2, rightSbBounds, mx, my)) {
+                return true
+            }
+        }
 
         val selected = cachedPlan?.recipe
         if (selected != null) {
@@ -871,6 +942,23 @@ class RecipesScreen(
         }
 
         return false
+    }
+
+    override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
+        if (draggingScrollSide != 0) {
+            applyScrollbarDrag(draggingScrollSide, event.y())
+            return true
+        }
+        return super.mouseDragged(event, dx, dy)
+    }
+
+    override fun mouseReleased(event: MouseButtonEvent): Boolean {
+        if (draggingScrollSide != 0) {
+            draggingScrollSide = 0
+            persistState()
+            return true
+        }
+        return super.mouseReleased(event)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {

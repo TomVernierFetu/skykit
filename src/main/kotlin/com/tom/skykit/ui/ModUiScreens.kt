@@ -293,6 +293,9 @@ class ModConfigScreen(
     private var draggingSlider: ConfigOption? = null
     private var draggingTrackX = 0
     private var draggingTrackW = 1
+    private var sbBounds: IntArray? = null
+    private var draggingScrollbar = false
+    private var sbDragGrabY = 0.0
 
     private val expandedGroups = HashMap<String, Boolean>()
     private val cardHitboxes = ArrayList<CardHitbox>()
@@ -483,6 +486,7 @@ class ModConfigScreen(
         val vh = listH - 5
         val baseCardW = vw - 10
         val baseCardX = vx + 2
+        sbBounds = null
 
         cardHitboxes.clear()
         groupHitboxes.clear()
@@ -563,10 +567,14 @@ class ModConfigScreen(
         if (scrollOffset > maxScroll) scrollOffset = maxScroll
         if (maxScroll > 0) {
             val barX = vx + vw - 4
-            graphics.fill(barX, vy + 2, barX + 3, vy + vh - 2, 0xFF25252E.toInt())
-            val thumbH = max(20, (vh.toFloat() * vh / max(1, totalH)).roundToInt())
-            val thumbY = vy + 2 + ((vh - 4 - thumbH) * (scrollOffset.toFloat() / maxScroll)).roundToInt()
-            graphics.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0xFF6A7088.toInt())
+            val trackY = vy + 2
+            val trackH = vh - 4
+            val thumbH = max(20, (vh.toFloat() * vh / max(1, totalH)).roundToInt()).coerceAtMost(trackH)
+            val thumbY = trackY + ((trackH - thumbH) * (scrollOffset.toFloat() / maxScroll)).roundToInt()
+            val active = draggingScrollbar || (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
+            graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF25252E.toInt())
+            graphics.fill(barX, thumbY, barX + 3, thumbY + thumbH, if (active) 0xFF98A0BA.toInt() else 0xFF6A7088.toInt())
+            sbBounds = intArrayOf(barX, trackY, trackH, thumbY, thumbH, maxScroll)
         }
     }
 
@@ -704,6 +712,19 @@ class ModConfigScreen(
         val mx = event.x()
         val my = event.y()
 
+        sbBounds?.let { b ->
+            if (event.button() == 0 && mx in (b[0] - 4).toDouble()..(b[0] + 7).toDouble() && my in b[1].toDouble()..(b[1] + b[2]).toDouble()) {
+                draggingScrollbar = true
+                if (my in b[3].toDouble()..(b[3] + b[4]).toDouble()) {
+                    sbDragGrabY = my - b[3]
+                } else {
+                    sbDragGrabY = b[4] / 2.0
+                    applyScrollbarDrag(my)
+                }
+                return true
+            }
+        }
+
         searchBox?.let { box ->
             if (mx < box.x || mx > box.x + box.width || my < box.y || my > box.y + box.height) {
                 box.isFocused = false
@@ -795,7 +816,18 @@ class ModConfigScreen(
         return false
     }
 
+    private fun applyScrollbarDrag(my: Double) {
+        val b = sbBounds ?: return
+        val span = (b[2] - b[4]).coerceAtLeast(1)
+        val relY = (my - sbDragGrabY - b[1]).coerceIn(0.0, span.toDouble())
+        scrollOffset = ((relY / span.toDouble()) * b[5]).roundToInt().coerceIn(0, b[5])
+    }
+
     override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
+        if (draggingScrollbar) {
+            applyScrollbarDrag(event.y())
+            return true
+        }
         draggingSlider?.let { slider ->
             updateSliderFromMouse(slider, draggingTrackX, draggingTrackW, event.x())
             return true
@@ -804,6 +836,10 @@ class ModConfigScreen(
     }
 
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
+        if (draggingScrollbar) {
+            draggingScrollbar = false
+            return true
+        }
         if (draggingSlider != null) {
             draggingSlider = null
             onSave()

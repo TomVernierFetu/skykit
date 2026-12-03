@@ -94,9 +94,15 @@ class IslandChestsScreen(
     private var catalogCache: List<UnifiedStorageItem> = emptyList()
     private var scanAudit: StorageScanAudit = StorageScanAudit(overviewChecked = false, missingItems = emptyList())
     private var catalogLoadedAtMs = 0L
+    private var cachedFilterKey = ""
+    private var cachedFilteredItems: List<UnifiedStorageItem> = emptyList()
 
     private var gridMaxScroll = 0
     private var detailMaxScroll = 0
+    private var gridSbBounds: IntArray? = null
+    private var detailSbBounds: IntArray? = null
+    private var draggingScrollSide = 0
+    private var scrollDragGrabY = 0.0
 
     private var searchBox: EditBox? = null
     private var sourceFilterBtn: Button? = null
@@ -274,6 +280,8 @@ class IslandChestsScreen(
         highlightHitboxes.clear()
         openCmdHitboxes.clear()
         slotHitboxes.clear()
+        gridSbBounds = null
+        detailSbBounds = null
 
         if (catalogCache.isEmpty()) {
             drawBevelBox(graphics, bodyX, bodyY, bodyW, bodyH, 0xFF171A22.toInt(), 0xFF303542.toInt())
@@ -305,7 +313,7 @@ class IslandChestsScreen(
         mouseX: Int,
         mouseY: Int
     ): PendingTooltip? {
-        val items = filteredAndSortedUnified(catalogCache, query)
+        val items = cachedOrFilterUnified(catalogCache, query)
         val selectedItem = items.firstOrNull { it.groupKey == selectedGroupKey } ?: items.firstOrNull()
         val activeKey = selectedItem?.groupKey
         if (activeKey != null && selectedGroupKey == null) {
@@ -431,7 +439,7 @@ class IslandChestsScreen(
         if (gridMaxScroll > 0) {
             val totalRows = (items.size + cols - 1) / cols
             val totalH = max(1, totalRows * slotStride)
-            drawScrollbar(graphics, gx + gw - 6, innerY, innerH, gridScrollOffset, gridMaxScroll, totalH)
+            drawScrollbar(graphics, 1, gx + gw - 6, innerY, innerH, gridScrollOffset, gridMaxScroll, totalH, mouseX, mouseY)
         }
 
         renderDetailDrawer(graphics, selectedItem, chestsMap, mouseX, mouseY)
@@ -689,7 +697,7 @@ class IslandChestsScreen(
         graphics.disableScissor()
 
         if (detailMaxScroll > 0) {
-            drawScrollbar(graphics, padX + innerW - 5, listTop + 3, listHeight - 6, detailScrollOffset, detailMaxScroll, max(1, totalH))
+            drawScrollbar(graphics, 2, padX + innerW - 5, listTop + 3, listHeight - 6, detailScrollOffset, detailMaxScroll, max(1, totalH), mouseX, mouseY)
         }
 
         if (loreLines.isNotEmpty()) {
@@ -703,17 +711,73 @@ class IslandChestsScreen(
 
     private fun drawScrollbar(
         graphics: GuiGraphicsExtractor,
+        side: Int,
         barX: Int,
         trackY: Int,
         trackH: Int,
         scroll: Int,
         maxScrollVal: Int,
-        totalContentH: Int
+        totalContentH: Int,
+        mouseX: Int,
+        mouseY: Int
     ) {
         val barH = max(18, (trackH.toFloat() / totalContentH.toFloat() * trackH).roundToInt()).coerceAtMost(trackH)
         val barY = trackY + ((scroll.toFloat() / maxScrollVal.toFloat()) * (trackH - barH)).roundToInt()
+        val active = draggingScrollSide == side ||
+            (mouseX in (barX - 4)..(barX + 7) && mouseY in trackY..(trackY + trackH))
         graphics.fill(barX, trackY, barX + 3, trackY + trackH, 0xFF23242C.toInt())
-        graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
+        graphics.fill(barX, barY, barX + 3, barY + barH, if (active) 0xFFA2FFD0.toInt() else 0xFF66EE99.toInt())
+        val bounds = intArrayOf(barX, trackY, trackH, barY, barH, maxScrollVal)
+        if (side == 1) gridSbBounds = bounds else detailSbBounds = bounds
+    }
+
+    private fun tryGrabScrollbar(side: Int, bounds: IntArray?, mx: Double, my: Double): Boolean {
+        if (bounds == null) return false
+        val barX = bounds[0]
+        val trackY = bounds[1]
+        val trackH = bounds[2]
+        val thumbY = bounds[3]
+        val thumbH = bounds[4]
+        if (mx !in (barX - 4).toDouble()..(barX + 7).toDouble() || my !in trackY.toDouble()..(trackY + trackH).toDouble()) {
+            return false
+        }
+        draggingScrollSide = side
+        if (my in thumbY.toDouble()..(thumbY + thumbH).toDouble()) {
+            scrollDragGrabY = my - thumbY
+        } else {
+            scrollDragGrabY = thumbH / 2.0
+            applyScrollbarDrag(side, my)
+        }
+        return true
+    }
+
+    private fun applyScrollbarDrag(side: Int, my: Double) {
+        val bounds = if (side == 1) gridSbBounds else detailSbBounds
+        if (bounds == null) return
+        val trackY = bounds[1]
+        val trackH = bounds[2]
+        val thumbH = bounds[4]
+        val maxVal = bounds[5]
+        val span = (trackH - thumbH).coerceAtLeast(1)
+        val relY = (my - scrollDragGrabY - trackY).coerceIn(0.0, span.toDouble())
+        val target = ((relY / span.toDouble()) * maxVal).roundToInt().coerceIn(0, maxVal)
+        if (side == 1) gridScrollOffset = target else detailScrollOffset = target
+    }
+
+    private fun formatLoreLine(raw: String): String {
+        val lower = raw.lowercase()
+        return when {
+            "soulbound" in lower -> "§8$raw"
+            lower.startsWith("common ") -> "§f§l$raw"
+            lower.startsWith("uncommon ") -> "§a§l$raw"
+            lower.startsWith("rare ") -> "§9§l$raw"
+            lower.startsWith("epic ") -> "§5§l$raw"
+            lower.startsWith("legendary ") -> "§6§l$raw"
+            lower.startsWith("mythic ") -> "§d§l$raw"
+            lower.startsWith("divine ") -> "§b§l$raw"
+            lower.startsWith("special ") || lower.startsWith("very special ") -> "§c§l$raw"
+            else -> "§7$raw"
+        }
     }
 
     private fun buildNativeItemTooltip(
@@ -724,8 +788,8 @@ class IslandChestsScreen(
         val lines = if (item.sampleLore.isNotEmpty()) {
             val out = ArrayList<Component>(item.sampleLore.size + 10)
             out.add(Component.literal("§f${item.name}"))
-            for (raw in item.sampleLore.take(24)) {
-                out.add(Component.literal("§7$raw"))
+            for (raw in item.sampleLore.take(28)) {
+                out.add(Component.literal(formatLoreLine(raw)))
             }
             out
         } else {
@@ -775,6 +839,15 @@ class IslandChestsScreen(
         return lines
     }
 
+    private fun cachedOrFilterUnified(items: List<UnifiedStorageItem>, query: String): List<UnifiedStorageItem> {
+        val key = "$catalogLoadedAtMs:${sourceFilter.name}:${sortMode.name}:$query"
+        if (key != cachedFilterKey) {
+            cachedFilterKey = key
+            cachedFilteredItems = filteredAndSortedUnified(items, query)
+        }
+        return cachedFilteredItems
+    }
+
     private fun filteredAndSortedUnified(items: List<UnifiedStorageItem>, query: String): List<UnifiedStorageItem> {
         val filtered = items.filter { item ->
             item.matchesFilter(sourceFilter) &&
@@ -795,6 +868,11 @@ class IslandChestsScreen(
         if (super.mouseClicked(event, doubleClick)) return true
         val mx = event.x()
         val my = event.y()
+        if (event.button() == 0) {
+            if (tryGrabScrollbar(1, gridSbBounds, mx, my) || tryGrabScrollbar(2, detailSbBounds, mx, my)) {
+                return true
+            }
+        }
         if (mx !in bodyX.toDouble()..(bodyX + bodyW).toDouble() || my !in bodyY.toDouble()..(bodyY + bodyH).toDouble()) {
             return false
         }
@@ -854,6 +932,23 @@ class IslandChestsScreen(
         }
 
         return false
+    }
+
+    override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
+        if (draggingScrollSide != 0) {
+            applyScrollbarDrag(draggingScrollSide, event.y())
+            return true
+        }
+        return super.mouseDragged(event, dx, dy)
+    }
+
+    override fun mouseReleased(event: MouseButtonEvent): Boolean {
+        if (draggingScrollSide != 0) {
+            draggingScrollSide = 0
+            persistSessionState()
+            return true
+        }
+        return super.mouseReleased(event)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {

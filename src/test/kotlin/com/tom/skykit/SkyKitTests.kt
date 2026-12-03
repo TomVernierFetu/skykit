@@ -459,10 +459,52 @@ class SkyKitTests {
         )
         writer.submitStorages(persistedSnap, force = true)
         writer.shutdown()
-        val reloaded = AsyncStateWriter(ioDir).loadStorages()
+        val writer2 = AsyncStateWriter(ioDir)
+        val reloaded = writer2.loadStorages()
         assertNotNull(reloaded)
         assertTrue(reloaded.storageOverviewScanned)
         assertEquals(listOf(1, 2, 3, 4), reloaded.expectedEcPages)
         assertEquals(listOf(1, 2, 3, 4, 5, 6), reloaded.expectedBackpacks)
+
+        // Legacy schemaVersion=1 storages snapshot triggers one-time re-parse (updatedAtMs reset to 0)
+        val storageTracker = StorageTracker(writer2)
+        val legacySnapWithContainer = reloaded.copy(
+            storages = mapOf(
+                "bp_6" to CapturedStorageContainer(
+                    key = "bp_6",
+                    category = StorageCategory.BACKPACK,
+                    label = "BP #6",
+                    title = "Jumbo Backpack",
+                    updatedAtMs = 9999L,
+                    items = emptyList()
+                )
+            )
+        )
+        storageTracker.applyLoadedSnapshot(legacySnapWithContainer)
+        assertEquals(0L, storageTracker.containerUpdatedAtMs("bp_6"))
+        assertTrue(storageTracker.evaluateScanAudit(setOf("bp_6"), true, emptyList(), listOf(6), 0, 1).overviewChecked)
+
+        // Legacy tracked_recipes.json with null inHud never pulls a 4th item when turning one HUD item OFF
+        Files.writeString(
+            ioDir.resolve("tracked_recipes.json"),
+            """{"schemaVersion":1,"pinned":[{"skyblockId":"A","amount":1},{"skyblockId":"B","amount":1},{"skyblockId":"C","amount":1},{"skyblockId":"D","amount":1}]}"""
+        )
+        val chat2 = ChatTracker(writer2)
+        val collector2 = StateCollector(writer2, chat2)
+        val recipes2 = RecipeTracker(writer2, collector2, IslandChestTracker(writer2, collector2), storageTracker)
+        recipes2.loadPinned()
+        assertEquals(listOf("A", "B", "C"), recipes2.hudPinnedList().map { it.skyblockId })
+        recipes2.toggleHudVisibility("A")
+        assertEquals(listOf("B", "C"), recipes2.hudPinnedList().map { it.skyblockId })
+        assertEquals(4, recipes2.pinnedList().size)
+        writer2.shutdown()
+
+        val writer3 = AsyncStateWriter(ioDir)
+        val chat3 = ChatTracker(writer3)
+        val collector3 = StateCollector(writer3, chat3)
+        val recipes3 = RecipeTracker(writer3, collector3, IslandChestTracker(writer3, collector3), storageTracker)
+        recipes3.loadPinned()
+        assertEquals(listOf("B", "C"), recipes3.hudPinnedList().map { it.skyblockId })
+        writer3.shutdown()
     }
 }

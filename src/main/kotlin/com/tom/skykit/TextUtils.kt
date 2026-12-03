@@ -404,6 +404,7 @@ object TextUtils {
         private val rawJson = ConcurrentHashMap<String, JsonElement>()
         private val neuTemplates = ConcurrentHashMap<String, NeuVisualTemplate>()
         private val neuBuiltStacks = ConcurrentHashMap<String, ItemStack>()
+        private val fallbackStacks = ConcurrentHashMap<String, ItemStack>()
         private val neuNames = ConcurrentHashMap<String, String>()
 
         fun load(writer: AsyncStateWriter) {
@@ -422,6 +423,7 @@ object TextUtils {
             neuNames.clear()
             neuNames.putAll(names)
             neuBuiltStacks.clear()
+            fallbackStacks.clear()
         }
 
         fun neuDisplayNameFor(skyblockId: String): String? {
@@ -439,6 +441,7 @@ object TextUtils {
             val existing = liveStacks[groupKey]
             val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
             liveStacks[groupKey] = stack.copyWithCount(1)
+            fallbackStacks.clear()
             if (shouldPersist) {
                 serializeIconStack(stack)?.let { encoded ->
                     rawJson[groupKey] = encoded
@@ -454,6 +457,7 @@ object TextUtils {
                     val existing = liveStacks[groupKey]
                     val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
                     liveStacks[groupKey] = stack
+                    fallbackStacks.clear()
                     if (shouldPersist) {
                         serializeIconStack(stack)?.let { cleanJson ->
                             rawJson[groupKey] = cleanJson
@@ -488,7 +492,9 @@ object TextUtils {
                     buildNeuTemplateStack(tplKey, name, tpl)
                 }
             }
-            return resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
+            return fallbackStacks.computeIfAbsent("$groupKey|$sbUpper|$mcItemId") {
+                resolveIconStack(groupKey, skyblockId, name, mcItemId, liveStacks)
+            }
         }
     }
 

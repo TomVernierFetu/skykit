@@ -145,7 +145,7 @@ class AsyncStateWriter(private val baseDir: Path) {
         val parsed = gson.fromJson(raw, TrackedRecipesSnapshot::class.java) ?: return null
         val cleanPins = (parsed.pinned ?: emptyList()).mapNotNull { pin ->
             val id = pin.skyblockId ?: ""
-            if (id.isBlank()) null else PinnedRecipeEntry(id, pin.amount.coerceIn(1, 999))
+            if (id.isBlank()) null else PinnedRecipeEntry(id, pin.amount.coerceIn(1, 999), pin.inHud)
         }
         TrackedRecipesSnapshot(schemaVersion = 1, pinned = cleanPins)
     }.getOrNull()
@@ -225,7 +225,7 @@ class AsyncStateWriter(private val baseDir: Path) {
             )
         }
         return PlayerStoragesSnapshot(
-            schemaVersion = 1,
+            schemaVersion = snap.schemaVersion.coerceAtLeast(1),
             updatedAtMs = snap.updatedAtMs,
             playerName = snap.playerName ?: "",
             storages = cleanMap,

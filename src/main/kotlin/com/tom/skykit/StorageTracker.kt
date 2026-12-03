@@ -145,25 +145,31 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     private val pageNumRegex = Regex("""\((\d+)/\d+\)""")
 
     fun loadExisting() {
-        writer.loadStorages()?.let { loaded ->
-            capturedStorages.clear()
-            for ((k, c) in loaded.storages) {
-                val cleanedItems = c.items.filterNot { item ->
-                    (item.skyblockId.isEmpty() && isGuiJunkName(item.name)) ||
-                        (k == "the_forge" && isForgeItemInProgress(item.lore))
-                }.map { item ->
-                    if (k == "the_forge") item.copy(lore = stripForgeStatusLore(item.lore)) else item
-                }
-                capturedStorages[k] = if (cleanedItems == c.items) c else c.copy(items = cleanedItems)
-            }
-            storageOverviewScanned = loaded.storageOverviewScanned
-            expectedEcPages.clear()
-            expectedEcPages.addAll(loaded.expectedEcPages)
-            expectedBackpacks.clear()
-            expectedBackpacks.addAll(loaded.expectedBackpacks)
-        }
+        writer.loadStorages()?.let { applyLoadedSnapshot(it) }
         syncSkyblockApiIfNeeded(force = true)
     }
+
+    internal fun applyLoadedSnapshot(loaded: PlayerStoragesSnapshot) {
+        capturedStorages.clear()
+        val forceApiUpgrade = loaded.schemaVersion < 2
+        for ((k, c) in loaded.storages) {
+            val cleanedItems = c.items.filterNot { item ->
+                (item.skyblockId.isEmpty() && isGuiJunkName(item.name)) ||
+                    (k == "the_forge" && isForgeItemInProgress(item.lore))
+            }.map { item ->
+                if (k == "the_forge") item.copy(lore = stripForgeStatusLore(item.lore)) else item
+            }
+            val base = if (cleanedItems == c.items) c else c.copy(items = cleanedItems)
+            capturedStorages[k] = if (forceApiUpgrade) base.copy(updatedAtMs = 0L) else base
+        }
+        storageOverviewScanned = loaded.storageOverviewScanned
+        expectedEcPages.clear()
+        expectedEcPages.addAll(loaded.expectedEcPages)
+        expectedBackpacks.clear()
+        expectedBackpacks.addAll(loaded.expectedBackpacks)
+    }
+
+    internal fun containerUpdatedAtMs(key: String): Long? = capturedStorages[key]?.updatedAtMs
 
     internal fun isForgeItemInProgress(lore: List<String>): Boolean {
         val lines = lore.map { it.lowercase() }
@@ -697,6 +703,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
 
     private fun persistStoragesSnapshot(playerName: String) {
         val snap = PlayerStoragesSnapshot(
+            schemaVersion = 2,
             updatedAtMs = System.currentTimeMillis(),
             playerName = playerName,
             storages = LinkedHashMap(capturedStorages),
@@ -853,7 +860,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         if (cleanName.isBlank()) return null
         val loreList = ArrayList<String>()
         comps?.getAsJsonArray("minecraft:lore")?.let { lArr ->
-            for (i in 0 until minOf(lArr.size(), 10)) {
+            for (i in 0 until minOf(lArr.size(), 28)) {
                 val line = TextUtils.clean(extractJsonComponentText(lArr[i]))
                 if (line.isNotEmpty()) loreList.add(line)
             }

@@ -44,9 +44,9 @@ data class SkyblockRecipe(
 data class PinnedRecipeEntry(
     val skyblockId: String,
     val amount: Int = 1,
-    val inHud: Boolean? = null
+    val inHud: Boolean? = false
 ) {
-    val isHudActive: Boolean get() = inHud ?: true
+    val isHudActive: Boolean get() = inHud == true
 }
 
 data class TrackedRecipesSnapshot(
@@ -168,6 +168,13 @@ class RecipeTracker(
         private set
 
     @Volatile
+    var pinRevision: Int = 0
+        private set
+
+    @Volatile
+    private var cachedAllRecipesList: List<SkyblockRecipe> = emptyList()
+
+    @Volatile
     var lastPinNotice: String? = null
         private set
     private var lastPinNoticeExpireMs = 0L
@@ -197,7 +204,34 @@ class RecipeTracker(
     fun loadPinned() {
         val loaded = writer.loadTrackedRecipes()
         pinnedRecipes.clear()
-        pinnedRecipes.addAll(loaded.pinned)
+        var hudCount = 0
+        var normalized = false
+        for (entry in loaded.pinned) {
+            val active = when (entry.inHud) {
+                true -> if (hudCount < MAX_HUD_RECIPES) {
+                    hudCount++
+                    true
+                } else {
+                    normalized = true
+                    false
+                }
+                false -> false
+                null -> {
+                    normalized = true
+                    if (hudCount < MAX_HUD_RECIPES) {
+                        hudCount++
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            pinnedRecipes.add(entry.copy(inHud = active))
+        }
+        pinRevision++
+        if (normalized) {
+            writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+        }
     }
 
     fun registerHud() {
@@ -382,6 +416,7 @@ class RecipeTracker(
             itemMcIds.putAll(loadedMcIds)
             itemWikiUrls.clear()
             itemWikiUrls.putAll(loadedWikiUrls)
+            cachedAllRecipesList = recipes.values.toList()
             repoGeneration++
         }
         return loadedRecipes.size
@@ -470,7 +505,7 @@ class RecipeTracker(
         return rawId to qty
     }
 
-    fun allRecipes(): List<SkyblockRecipe> = synchronized(this) { recipes.values.toList() }
+    fun allRecipes(): List<SkyblockRecipe> = cachedAllRecipesList
 
     fun recipeFor(skyblockId: String): SkyblockRecipe? = synchronized(this) {
         val canon = TextUtils.canonicalSkyblockId(skyblockId)
@@ -602,6 +637,7 @@ class RecipeTracker(
     private fun invalidateHudAndMonitors() {
         cachedHudPlans = emptyList()
         cachedHudPinKey = ""
+        pinRevision++
         val activeIds = pinnedRecipes.map { it.skyblockId }.toSet()
         monitoredPins.keys.retainAll(activeIds)
     }
