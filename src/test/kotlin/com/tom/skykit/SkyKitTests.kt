@@ -197,4 +197,138 @@ class SkyKitTests {
         assertTrue(tracker.evaluateProgressNotifications(planWith(10, 5)).isEmpty())
         writer.shutdown()
     }
+
+    @Test
+    fun `multi-pin max 3, HUD tree expand-collapse, and LOG_2 Acacia name resolution work accurately`() {
+        val rootDir = Files.createTempDirectory("skykit-multipin-test")
+        val itemsDir = rootDir.resolve("items")
+        Files.createDirectories(itemsDir)
+
+        Files.writeString(
+            itemsDir.resolve("ACACIA_GENERATOR_1.json"),
+            """{"internalname":"ACACIA_GENERATOR_1","displayname":"§9Acacia Minion I","itemid":"minecraft:skull","recipe":{"A1":"LOG_2:10","B2":"WOOD_AXE:1"}}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("LOG_2.json"),
+            """{"internalname":"LOG_2","displayname":"§fAcacia Log","itemid":"minecraft:log2","damage":0}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("RECIPE_A.json"),
+            """{"internalname":"RECIPE_A","displayname":"§aRecipe A","itemid":"minecraft:paper","recipe":{"A1":"LOG_2:1"}}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("RECIPE_B.json"),
+            """{"internalname":"RECIPE_B","displayname":"§aRecipe B","itemid":"minecraft:paper","recipe":{"A1":"SUB_STEP:2"}}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("SUB_STEP.json"),
+            """{"internalname":"SUB_STEP","displayname":"§eSub Step","itemid":"minecraft:paper","recipe":{"A1":"COAL:4"}}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("RECIPE_C.json"),
+            """{"internalname":"RECIPE_C","displayname":"§aRecipe C","itemid":"minecraft:paper","recipe":{"A1":"COAL:1"}}"""
+        )
+        Files.writeString(
+            itemsDir.resolve("RECIPE_D.json"),
+            """{"internalname":"RECIPE_D","displayname":"§aRecipe D","itemid":"minecraft:paper","recipe":{"A1":"COAL:1"}}"""
+        )
+
+        val ioDir = Files.createTempDirectory("skykit-multipin-io")
+        val writer = AsyncStateWriter(ioDir)
+        val chat = ChatTracker(writer)
+        val collector = StateCollector(writer, chat)
+        val chests = IslandChestTracker(writer, collector)
+        val storages = StorageTracker(writer)
+        val tracker = RecipeTracker(writer, collector, chests, storages)
+        tracker.loadFromDirectory(itemsDir)
+
+        // Canonical ID & Legacy Name fix: LOG_2 doit s'afficher Acacia Log meme si le catalog vient d'un Sack sans nom
+        assertEquals("Acacia Log", TextUtils.prettifySkyblockId("LOG_2"))
+        assertEquals("Dark Oak Log", TextUtils.prettifySkyblockId("LOG_2:1"))
+        assertEquals("LOG-1", TextUtils.canonicalSkyblockId("LOG:1"))
+        assertEquals("minecraft:acacia_log", TextUtils.normalizeLegacyItemId("minecraft:log2", 0))
+        assertEquals("minecraft:dark_oak_log", TextUtils.normalizeLegacyItemId("minecraft:log2", 1))
+
+        val acaciaMinion = tracker.recipeFor("ACACIA_GENERATOR_1")!!
+        val sackCatalog = listOf(
+            UnifiedStorageItem("LOG_2", "LOG_2", "Log 2", "", 4, emptyList(), emptyList(), emptyList())
+        )
+        val minionPlan = tracker.buildCraftPlan(acaciaMinion, 1, sackCatalog)
+        val acaciaNode = minionPlan.nodes.first { it.skyblockId == "LOG_2" }
+        assertEquals("Acacia Log", acaciaNode.displayName)
+        assertEquals(4L, acaciaNode.totalStockCount)
+
+        // Multi-pin jusqu'a 3 max
+        assertTrue(tracker.togglePin("RECIPE_A", 2))
+        assertTrue(tracker.togglePin("RECIPE_B", 3))
+        assertTrue(tracker.togglePin("RECIPE_C", 1))
+        assertEquals(3, tracker.pinnedList().size)
+        assertFalse(tracker.togglePin("RECIPE_D", 1))
+        assertNotNull(tracker.currentPinNotice())
+        assertEquals(3, tracker.pinnedList().size)
+
+        assertTrue(tracker.unpin("RECIPE_A"))
+        assertEquals(2, tracker.pinnedList().size)
+        assertEquals(3, tracker.pinnedAmountFor("RECIPE_B"))
+
+        // HUD tree expand/collapse (sous-etapes repliees par defaut, puis depliees sur demande)
+        val planB = tracker.buildCraftPlan(tracker.recipeFor("RECIPE_B")!!, 1, emptyList())
+        val collapsedHud = RecipeTracker.filterHudTreeNodes(planB.nodes, "RECIPE_B", emptySet())
+        assertEquals(1, collapsedHud.size)
+        assertEquals("SUB_STEP", collapsedHud[0].skyblockId)
+
+        val subPath = collapsedHud[0].nodePath
+        val expandedHud = RecipeTracker.filterHudTreeNodes(planB.nodes, "RECIPE_B", setOf("RECIPE_B:$subPath"))
+        assertEquals(2, expandedHud.size)
+        assertEquals("COAL", expandedHud[1].skyblockId)
+        writer.shutdown()
+    }
+
+    @Test
+    fun `Dungeon detection, Storage audit, and SkyBlock Mayor+Events math work accurately`() {
+        assertTrue(StateCollector.isDungeonContext("Dungeon: Catacombs", emptyList()))
+        assertTrue(StateCollector.isDungeonContext("", listOf("The Catacombs (F7)", "Cleared: 42%")))
+        assertFalse(StateCollector.isDungeonContext("Area: Hub", listOf("Village", "Purse: 100")))
+
+        val ioDir = Files.createTempDirectory("skykit-audit-io")
+        val writer = AsyncStateWriter(ioDir)
+        val storages = StorageTracker(writer)
+
+        val okAudit = storages.evaluateScanAudit(
+            capturedKeys = setOf("ec_1", "ec_2", "bp_1", "personal_vault"),
+            overviewScanned = true,
+            expectedEc = listOf(1, 2),
+            expectedBp = listOf(1),
+            missingIslandChests = 0,
+            totalIslandChests = 5
+        )
+        assertFalse(okAudit.hasMissing)
+
+        val missingAudit = storages.evaluateScanAudit(
+            capturedKeys = setOf("ec_1"),
+            overviewScanned = true,
+            expectedEc = listOf(1, 2),
+            expectedBp = listOf(1),
+            missingIslandChests = 2,
+            totalIslandChests = 5
+        )
+        assertTrue(missingAudit.hasMissing)
+        assertTrue(missingAudit.missingItems.any { it.contains("Ender Chest page 2") })
+        assertTrue(missingAudit.missingItems.any { it.contains("Backpack #1") })
+        assertTrue(missingAudit.missingItems.any { it.contains("Personal Vault") })
+        assertTrue(missingAudit.missingItems.any { it.contains("2 nearby island chest") })
+
+        val mayor = SkyBlockInfoService.parseMayorSummary(
+            """{"success":true,"mayor":{"name":"Diana","minister":{"name":"Cole"}}}"""
+        )
+        assertEquals("Diana (+Cole)", mayor)
+
+        // Jour 0 de l'epoch = Year 1, Early Spring 1 (Hoppity actif en saison, Dark Auction pendant 5 min)
+        val ev0 = SkyBlockInfoService.currentEvents(SkyBlockInfoService.SKYBLOCK_EPOCH_SEC + 60L)
+        assertEquals(1, ev0.skyblockYear)
+        assertEquals("Early Spring 1, Yr 1", ev0.skyblockDateLabel)
+        assertEquals("Dark Auction", ev0.liveEvent)
+        assertEquals("Jacob's Contest", ev0.nextEvent)
+        writer.shutdown()
+    }
 }

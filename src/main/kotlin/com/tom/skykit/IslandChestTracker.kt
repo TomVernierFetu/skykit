@@ -321,6 +321,12 @@ class IslandChestTracker(
 
     fun summary(): IslandChestsSnapshot = latestSnapshot
 
+    fun countMissingNearbyChests(mc: Minecraft): Int {
+        if (!collector.isOnPrivateIsland(mc)) return 0
+        refreshLoadedIslandChests(mc)
+        return loadedIslandChests.count { !chests.containsKey(it.key) }
+    }
+
     private fun isLikelyPhysicalChest(screen: AbstractContainerScreen<*>, cleanTitle: String): Boolean {
         val containerSlots = screen.menu.slots.size - 36
         if (containerSlots !in 9..54) return false

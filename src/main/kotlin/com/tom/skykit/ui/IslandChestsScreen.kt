@@ -3,6 +3,7 @@ package com.tom.skykit.ui
 import com.tom.skykit.IslandChestEntry
 import com.tom.skykit.IslandChestTracker
 import com.tom.skykit.StorageFilterGroup
+import com.tom.skykit.StorageScanAudit
 import com.tom.skykit.StorageTracker
 import com.tom.skykit.UnifiedStorageItem
 import net.minecraft.client.gui.GuiGraphicsExtractor
@@ -78,6 +79,7 @@ class IslandChestsScreen(
     private var detailScrollOffset = savedDetailScroll
 
     private var catalogCache: List<UnifiedStorageItem> = emptyList()
+    private var scanAudit: StorageScanAudit = StorageScanAudit(overviewChecked = false, missingItems = emptyList())
     private var catalogLoadedAtMs = 0L
 
     private var gridMaxScroll = 0
@@ -192,6 +194,7 @@ class IslandChestsScreen(
         val now = System.currentTimeMillis()
         if (force || now - catalogLoadedAtMs > 1500L) {
             catalogCache = storages.buildUnifiedCatalog(minecraft, tracker)
+            scanAudit = storages.getScanAudit(tracker, minecraft)
             catalogLoadedAtMs = now
         }
     }
@@ -287,20 +290,43 @@ class IslandChestsScreen(
         val gh = bodyH
         drawBevelBox(graphics, gx, gy, gw, gh, 0xFF151820.toInt(), 0xFF2E3545.toInt())
 
+        var tooltip: TooltipData? = null
+        var gridTopOffset = 0
+        if (scanAudit.hasMissing) {
+            val alertH = 16
+            val ax = gx + 4
+            val ay = gy + 4
+            val aw = gw - 8
+            val alertHover = mouseX in ax until (ax + aw) && mouseY in ay until (ay + alertH)
+            drawBevelBox(
+                graphics, ax, ay, aw, alertH,
+                if (alertHover) 0xFF3E2D12.toInt() else 0xFF2D210E.toInt(),
+                if (alertHover) 0xFFFFCA45.toInt() else 0xFFB8862B.toInt()
+            )
+            val summaryMsg = "§e⚠ Scan incomplet (${scanAudit.missingItems.size}) §7- ${scanAudit.missingItems.first()}"
+            graphics.text(font, trimText(summaryMsg, aw - 8), ax + 4, ay + 4, 0xFFFFE082.toInt())
+            if (alertHover) {
+                tooltip = TooltipData(
+                    title = "§e⚠ Éléments non scannés",
+                    lines = scanAudit.missingItems.map { "§7• §f$it" } + "§8Ouvrez ces menus/coffres pour compléter l'index."
+                )
+            }
+            gridTopOffset = alertH + 4
+        }
+
         val slotStride = 24
         val innerX = gx + 6
-        val innerY = gy + 6
+        val innerY = gy + 6 + gridTopOffset
         val innerW = gw - 16
-        val innerH = gh - 12
+        val innerH = gh - 12 - gridTopOffset
         val cols = max(4, innerW / slotStride)
         val gridUsedW = cols * slotStride
         val gridStartX = innerX + max(0, (innerW - gridUsedW) / 2)
 
-        val inGrid = mouseX in gx until (gx + gw) && mouseY in gy until (gy + gh)
-        var tooltip: TooltipData? = null
+        val inGrid = mouseX in gx until (gx + gw) && mouseY in (gy + gridTopOffset) until (gy + gh)
         val pendingCounts = ArrayList<PendingSlotCount>()
 
-        graphics.enableScissor(gx + 1, gy + 1, gx + gw - 1, gy + gh - 1)
+        graphics.enableScissor(gx + 1, gy + 1 + gridTopOffset, gx + gw - 1, gy + gh - 1)
 
         if (items.isEmpty()) {
             graphics.centeredText(font, "No results (${sourceFilter.label})", gx + gw / 2, gy + gh / 2 - 4, 0xFF9AA3B5.toInt())
@@ -317,12 +343,12 @@ class IslandChestsScreen(
                 val sy = innerY + row * slotStride - gridScrollOffset
                 val slotBoxSize = 22
 
-                if (sy + slotBoxSize < gy || sy > gy + gh) continue
+                if (sy + slotBoxSize < gy + gridTopOffset || sy > gy + gh) continue
 
                 val isSelected = item.groupKey == activeKey
                 val isHovered = inGrid &&
                     mouseX in sx until (sx + slotBoxSize) &&
-                    mouseY in max(gy + 1, sy) until min(gy + gh - 1, sy + slotBoxSize)
+                    mouseY in max(gy + 1 + gridTopOffset, sy) until min(gy + gh - 1, sy + slotBoxSize)
 
                 val bgColor = when {
                     isSelected -> 0xFF1A3A47.toInt()

@@ -42,9 +42,9 @@ object SkyKitScreens {
         repoUrl = "https://github.com/TomVernierFetu/skykit",
         configTarget = "skykit",
         tips = listOf(
-            "Type /sk (or bind a key in Controls) to open the SkyKit Phone Launcher.",
+            "Type /sk (or bind a key under SkyKit in Controls) to open the SkyKit Menu.",
             "Type /sk storage or /sk recipes to jump directly to your items or craft tree.",
-            "Click any expandable recipe arrow (▼ / ▶) to fold or unfold sub-crafts.",
+            "Pin up to 3 recipes and click (▼ / ▶) in your inventory HUD to expand or collapse crafts.",
             "Type /sk hud or click Move HUD in Recipes to drag the craft overlay anywhere.",
             "Opening a highlighted island chest clears its 3D waypoint automatically."
         ),
@@ -57,11 +57,10 @@ object SkyKitScreens {
 
     fun createPhoneScreen(parent: Screen?): Screen {
         val col = collectorRef ?: return createConfigScreen(parent)
-        val chat = chatTrackerRef ?: return createConfigScreen(parent)
         val chests = islandChestsRef ?: return createConfigScreen(parent)
         val stor = storagesRef ?: return createConfigScreen(parent)
         val rec = recipesRef ?: return createConfigScreen(parent)
-        return SkyKitPhoneScreen(parent, col, chat, chests, stor, rec)
+        return SkyKitPhoneScreen(parent, col, chests, stor, rec)
     }
 
     fun createMainScreen(parent: Screen?): Screen =
@@ -95,193 +94,117 @@ object SkyKitScreens {
                 name = "General",
                 nodes = listOf(
                     ConfigNode.Option(
-                        ConfigOption.Action(
-                            title = "SkyKit Phone Launcher",
-                            description = "Open the Smartphone app grid with all SkyKit tools in one place.",
-                            buttonLabel = { "Open" },
-                            onPress = {
-                                val mc = Minecraft.getInstance()
-                                mc.gui.setScreen(createPhoneScreen(parent))
-                            }
-                        )
-                    ),
-                    ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Enable Tracker & Capture",
-                            description = "Master switch for live SkyBlock snapshots, storage indexing and HUD.",
+                            title = "Enable SkyKit",
+                            description = "Master switch for live SkyBlock tracking, storage indexing and HUD.",
                             getter = { cfg.trackerEnabled },
                             setter = { cfg.trackerEnabled = it }
                         )
                     ),
                     ConfigNode.Option(
-                        ConfigOption.IntSlider(
-                            title = "Capture Interval (s)",
-                            description = "State polling interval in seconds (writes only when changed).",
-                            min = 1,
-                            max = 10,
-                            defaultValue = 2,
-                            getter = { cfg.pollIntervalSeconds },
-                            setter = { cfg.pollIntervalSeconds = it }
+                        ConfigOption.Toggle(
+                            title = "Hide Recipe HUD in Dungeons",
+                            description = "Automatically hide pinned recipes when inside Catacombs / Dungeons.",
+                            getter = { cfg.hideRecipeHudInDungeon },
+                            setter = { cfg.hideRecipeHudInDungeon = it }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Track Inventory",
-                            description = "Include player inventory items in live state snapshots.",
-                            getter = { cfg.trackInventory },
-                            setter = { cfg.trackInventory = it }
+                            title = "Hide Recipe HUD Outside SkyBlock",
+                            description = "Hide the Recipe HUD in lobbies and other Hypixel minigames.",
+                            getter = { cfg.hideRecipeHudOutsideSkyblock },
+                            setter = { cfg.hideRecipeHudOutsideSkyblock = it }
+                        )
+                    )
+                )
+            ),
+            ConfigCategory(
+                id = "recipes",
+                name = "Recipes & HUD",
+                nodes = listOf(
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Pinned Recipe HUD",
+                            description = "Display your pinned craft recipes (up to 3) with expandable sub-steps.",
+                            getter = { cfg.showRecipeHud },
+                            setter = { cfg.showRecipeHud = it }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Track SkyBlock Menus",
-                            description = "Capture HOTM, Forge, Maxwell, Sacks and Wardrobe menus when opened.",
-                            getter = { cfg.trackMenus },
-                            setter = { cfg.trackMenus = it }
+                            title = "HUD Only in Inventory",
+                            description = "Show the Recipe HUD on the left of Inventory/Chests only.",
+                            getter = { cfg.recipeHudInInventoryOnly },
+                            setter = { cfg.recipeHudInInventoryOnly = it }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Track Chat Events",
-                            description = "Log rare drops, commissions, forge completions and chests into events.jsonl.",
-                            getter = { cfg.trackChatEvents },
-                            setter = { cfg.trackChatEvents = it }
+                            title = "Material Farmed Chat Alert",
+                            description = "Send a chat notification when you finish farming a required material.",
+                            getter = { cfg.notifyRecipeMaterials },
+                            setter = { cfg.notifyRecipeMaterials = it }
                         )
                     ),
                     ConfigNode.Option(
                         ConfigOption.Action(
-                            title = "Reset Tracker Settings",
-                            description = "Restore Tracker, Storage and HUD defaults (keeps QoL and Animations).",
-                            buttonLabel = { "Reset" },
-                            onPress = { SkyKitConfig.resetTrackerDefaults() }
+                            title = "Move Recipe HUD",
+                            description = "Drag the pinned recipe overlay anywhere on your screen.",
+                            buttonLabel = { "Edit HUD" },
+                            onPress = {
+                                val mc = Minecraft.getInstance()
+                                createHudEditScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
+                            }
                         )
                     )
                 )
             ),
             ConfigCategory(
                 id = "storage",
-                name = "Storage & Craft",
+                name = "Storage & Waypoints",
                 nodes = listOf(
-                    ConfigNode.Group(
-                        id = "screens",
-                        title = "Quick Launch",
-                        defaultExpanded = true,
-                        children = listOf(
-                            ConfigNode.Option(
-                                ConfigOption.Action(
-                                    title = "Open Storage UI",
-                                    description = "Browse all items across Island Chests, Ender Chest, Backpacks, Vault, Sacks and Inventory.",
-                                    buttonLabel = { "Open" },
-                                    onPress = {
-                                        val mc = Minecraft.getInstance()
-                                        createStorageScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
-                                    }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Action(
-                                    title = "Open Recipe Tree",
-                                    description = "Plan SkyBlock Crafting & Forge recipes with collapsible tree steps.",
-                                    buttonLabel = { "Open" },
-                                    onPress = {
-                                        val mc = Minecraft.getInstance()
-                                        createRecipesScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
-                                    }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Action(
-                                    title = "Move Recipe HUD",
-                                    description = "Drag the pinned recipe overlay anywhere on your screen.",
-                                    buttonLabel = { "Edit HUD" },
-                                    onPress = {
-                                        val mc = Minecraft.getInstance()
-                                        createHudEditScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
-                                    }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "Pinned Recipe HUD",
-                                    description = "Display your pinned craft recipe and live missing materials.",
-                                    getter = { cfg.showRecipeHud },
-                                    setter = { cfg.showRecipeHud = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "HUD Only in Inventory",
-                                    description = "Show the Recipe HUD on the left of your Inventory/Chests only (no screen clutter while farming).",
-                                    getter = { cfg.recipeHudInInventoryOnly },
-                                    setter = { cfg.recipeHudInInventoryOnly = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "Material Farmed Chat Alert",
-                                    description = "Send a chat notification as soon as you finish farming a required material.",
-                                    getter = { cfg.notifyRecipeMaterials },
-                                    setter = { cfg.notifyRecipeMaterials = it }
-                                )
-                            )
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Index Island Chests (/is)",
+                            description = "Automatically update island_chests.json whenever you open a chest on Private Island.",
+                            getter = { cfg.trackIslandChests },
+                            setter = { cfg.trackIslandChests = it }
                         )
                     ),
-                    ConfigNode.Group(
-                        id = "chests",
-                        title = "Island Chests & Storage Indexing",
-                        defaultExpanded = true,
-                        children = listOf(
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "Index Island Chests (/is)",
-                                    description = "Automatically update island_chests.json whenever you open a chest on Private Island.",
-                                    getter = { cfg.trackIslandChests },
-                                    setter = { cfg.trackIslandChests = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "Index EC, Backpacks, Vault & Sacks",
-                                    description = "Automatically index Ender Chest, Backpacks, Personal Vault, Forge, Wardrobe and Sacks.",
-                                    getter = { cfg.trackStorages },
-                                    setter = { cfg.trackStorages = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
-                                    title = "3D Waypoint & Highlight",
-                                    description = "Draw a 3D beam and highlight chests until opened (or 30s timeout).",
-                                    getter = { cfg.highlightFoundChests },
-                                    setter = { cfg.highlightFoundChests = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Info(
-                                    title = "Indexed Overview",
-                                    description = "Stored Island chests and captured EC/BP/Sack containers.",
-                                    badgeProvider = {
-                                        val c = islandChestsRef?.summary()?.chestCount ?: 0
-                                        val s = storagesRef?.statsSummary()
-                                        if (s == null) "$c chests" else "$c chests | ${s.first} pages"
-                                    }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Action(
-                                    title = "Visual 3D Scan Mode",
-                                    description = "Highlight unscanned island chests in red and indexed chests in green.",
-                                    buttonLabel = { if (islandChestsRef?.scanModeEnabled == true) "ON" else "OFF" },
-                                    onPress = { islandChestsRef?.toggleScanMode() }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Action(
-                                    title = "Clear Island Chest Cache",
-                                    description = "Reset island_chests.json to re-index your island from scratch.",
-                                    buttonLabel = { "Reset" },
-                                    onPress = { islandChestsRef?.clearCache() }
-                                )
-                            )
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Index EC, Backpacks, Vault & Sacks",
+                            description = "Automatically index Ender Chest, Backpacks, Personal Vault, Forge, Wardrobe and Sacks.",
+                            getter = { cfg.trackStorages },
+                            setter = { cfg.trackStorages = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "3D Waypoint & Highlight",
+                            description = "Draw a 3D beam and highlight chests until opened (or 30s timeout).",
+                            getter = { cfg.highlightFoundChests },
+                            setter = { cfg.highlightFoundChests = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Info(
+                            title = "Indexed Overview",
+                            description = "Stored Island chests and captured EC/BP/Vault/Sack containers.",
+                            badgeProvider = {
+                                val c = islandChestsRef?.summary()?.chestCount ?: 0
+                                val s = storagesRef?.statsSummary()
+                                if (s == null) "$c chests" else "$c chests | ${s.first} pages"
+                            }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Action(
+                            title = "Clear Island Chest Cache",
+                            description = "Reset island_chests.json to re-index your island from scratch.",
+                            buttonLabel = { "Reset" },
+                            onPress = { islandChestsRef?.clearCache() }
                         )
                     )
                 )
@@ -293,9 +216,17 @@ object SkyKitScreens {
                     ConfigNode.Option(
                         ConfigOption.Toggle(
                             title = "Enable QoL Module",
-                            description = "Master switch for Crystal Hollows chest helper and Left-Click Etherwarp.",
+                            description = "Master switch for Crystal Hollows chests, Left-Click Etherwarp and camera tweaks.",
                             getter = { cfg.qolEnabled },
                             setter = { cfg.qolEnabled = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Skip Front View (F5)",
+                            description = "Switch strictly between 1st-person and 3rd-person back (skips front camera).",
+                            getter = { cfg.skipFrontPerspective },
+                            setter = { cfg.skipFrontPerspective = it }
                         )
                     ),
                     ConfigNode.Group(
@@ -348,11 +279,11 @@ object SkyKitScreens {
             ),
             ConfigCategory(
                 id = "animations",
-                name = "Animations",
+                name = "Animation",
                 nodes = listOf(
                     ConfigNode.Option(
                         ConfigOption.Toggle(
-                            title = "Enable Custom Animations",
+                            title = "Enable Custom Animation",
                             description = "Master switch for custom first-person hand position, scale and swing speed.",
                             getter = { cfg.animEnabled },
                             setter = { cfg.animEnabled = it }
@@ -361,13 +292,13 @@ object SkyKitScreens {
                     ConfigNode.Option(
                         ConfigOption.Action(
                             title = "Reset to Vanilla",
-                            description = "Reset all viewmodel offsets, rotations and swing speed back to Vanilla.",
+                            description = "Reset all hand offsets, rotations and swing speed back to Vanilla.",
                             buttonLabel = { "Reset" },
                             onPress = { SkyKitConfig.resetAnimationsToVanilla() }
                         )
                     ),
                     ConfigNode.Group(
-                        id = "viewmodel",
+                        id = "hand_transform",
                         title = "Scale & Position",
                         defaultExpanded = true,
                         children = listOf(
@@ -488,7 +419,7 @@ object SkyKitScreens {
             ),
             ConfigCategory(
                 id = "updates",
-                name = "Updates & Info",
+                name = "Updates & Advanced",
                 nodes = listOf(
                     ConfigNode.Option(
                         ConfigOption.Info(
@@ -521,15 +452,66 @@ object SkyKitScreens {
                             }
                         )
                     ),
-                    ConfigNode.Option(
-                        ConfigOption.Action(
-                            title = "Legacy Info Hub",
-                            description = "Open links, logs and tips panel.",
-                            buttonLabel = { "Open" },
-                            onPress = {
-                                val mc = Minecraft.getInstance()
-                                mc.gui.setScreen(createMainScreen(mc.gui.screen()))
-                            }
+                    ConfigNode.Group(
+                        id = "advanced",
+                        title = "Advanced / Technical",
+                        defaultExpanded = false,
+                        children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.IntSlider(
+                                    title = "Capture Interval (s)",
+                                    description = "Background JSON state snapshot interval in seconds.",
+                                    min = 1,
+                                    max = 10,
+                                    defaultValue = 2,
+                                    getter = { cfg.pollIntervalSeconds },
+                                    setter = { cfg.pollIntervalSeconds = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Track Inventory",
+                                    description = "Include player inventory items in live JSON snapshots.",
+                                    getter = { cfg.trackInventory },
+                                    setter = { cfg.trackInventory = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Track SkyBlock Menus",
+                                    description = "Capture HOTM, Forge, Maxwell, Sacks and Wardrobe menus to menus.json.",
+                                    getter = { cfg.trackMenus },
+                                    setter = { cfg.trackMenus = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Track Chat Events",
+                                    description = "Log rare drops, commissions and forge completions into events.jsonl.",
+                                    getter = { cfg.trackChatEvents },
+                                    setter = { cfg.trackChatEvents = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Open Config Folder",
+                                    description = "Open SkyKit config & JSON data directory on disk.",
+                                    buttonLabel = { "Open" },
+                                    onPress = {
+                                        val dir = FabricLoader.getInstance().configDir.resolve("skykit")
+                                        java.nio.file.Files.createDirectories(dir)
+                                        net.minecraft.util.Util.getPlatform().openPath(dir)
+                                    }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Reset Tracker Settings",
+                                    description = "Restore Tracker, Storage and HUD defaults.",
+                                    buttonLabel = { "Reset" },
+                                    onPress = { SkyKitConfig.resetTrackerDefaults() }
+                                )
+                            )
                         )
                     )
                 )

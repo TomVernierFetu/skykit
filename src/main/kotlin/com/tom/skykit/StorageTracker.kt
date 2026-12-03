@@ -50,8 +50,18 @@ data class PlayerStoragesSnapshot(
     val schemaVersion: Int = 1,
     val updatedAtMs: Long = 0L,
     val playerName: String = "",
-    val storages: Map<String, CapturedStorageContainer> = emptyMap()
+    val storages: Map<String, CapturedStorageContainer> = emptyMap(),
+    val storageOverviewScanned: Boolean = false,
+    val expectedEcPages: List<Int> = emptyList(),
+    val expectedBackpacks: List<Int> = emptyList()
 )
+
+data class StorageScanAudit(
+    val overviewChecked: Boolean,
+    val missingItems: List<String>
+) {
+    val hasMissing: Boolean get() = missingItems.isNotEmpty()
+}
 
 data class StorageSourceRef(
     val category: StorageCategory,
@@ -100,12 +110,19 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     private val sbApiDir: Path by lazy { FabricLoader.getInstance().configDir.resolve("skyblockapi") }
     private val capturedStorages = LinkedHashMap<String, CapturedStorageContainer>()
     private var activeSession: ActiveStorageSession? = null
+    private var activeOverviewScreen: AbstractContainerScreen<*>? = null
+    private var overviewTicks = 0
+
+    private var storageOverviewScanned = false
+    private val expectedEcPages = LinkedHashSet<Int>()
+    private val expectedBackpacks = LinkedHashSet<Int>()
 
     private var sacksCache: List<SackEntry> = emptyList()
     private var lastSacksMtime: Long = -1L
     private var lastPlayerStorageMtime: Long = -1L
 
     private val ecPageRegex = Regex("""ender chest \((\d+)/\d+\)""", RegexOption.IGNORE_CASE)
+    private val ecOverviewRegex = Regex("""ender chest page (\d+)""", RegexOption.IGNORE_CASE)
     private val bpSlotRegex = Regex("""backpack.*#(\d+)""", RegexOption.IGNORE_CASE)
     private val pageNumRegex = Regex("""\((\d+)/\d+\)""")
 
@@ -113,6 +130,11 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         writer.loadStorages()?.let { loaded ->
             capturedStorages.clear()
             capturedStorages.putAll(loaded.storages)
+            storageOverviewScanned = loaded.storageOverviewScanned
+            expectedEcPages.clear()
+            expectedEcPages.addAll(loaded.expectedEcPages)
+            expectedBackpacks.clear()
+            expectedBackpacks.addAll(loaded.expectedBackpacks)
         }
         syncSkyblockApiIfNeeded(force = true)
     }
@@ -120,6 +142,19 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     fun onContainerScreenOpen(mc: Minecraft, screen: AbstractContainerScreen<*>) {
         if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.trackStorages) return
         val cleanTitle = TextUtils.clean(screen.title.string)
+
+        if (cleanTitle.equals("Storage", ignoreCase = true)) {
+            activeOverviewScreen = screen
+            overviewTicks = 0
+            ScreenEvents.remove(screen).register {
+                if (activeOverviewScreen === screen) {
+                    scanStorageOverview(mc, screen)
+                    activeOverviewScreen = null
+                }
+            }
+            return
+        }
+
         val matched = classifyMenuTitle(cleanTitle) ?: return
 
         val session = ActiveStorageSession(
@@ -140,6 +175,20 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     }
 
     fun onTick(mc: Minecraft) {
+        activeOverviewScreen?.let { ovScreen ->
+            if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.trackStorages) {
+                activeOverviewScreen = null
+            } else if (mc.gui.screen() !== ovScreen) {
+                scanStorageOverview(mc, ovScreen)
+                activeOverviewScreen = null
+            } else {
+                overviewTicks++
+                if (overviewTicks == 5 || overviewTicks % 20 == 0) {
+                    scanStorageOverview(mc, ovScreen)
+                }
+            }
+        }
+
         val session = activeSession ?: return
         if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.trackStorages) {
             activeSession = null
@@ -281,9 +330,12 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         // 4. Sacks en direct
         for (sack in sacksCache) {
             if (sack.amount <= 0) continue
-            val gKey = sack.skyblockId
-            val fallbackName = knownNames[gKey] ?: TextUtils.prettifySkyblockId(sack.skyblockId)
-            registerItemMeta(gKey, sack.skyblockId, fallbackName, "", emptyList())
+            val gKey = TextUtils.canonicalSkyblockId(sack.skyblockId)
+            val fallbackName = TextUtils.legacyDisplayName(gKey)
+                ?: TextUtils.IconCache.neuDisplayNameFor(gKey)
+                ?: knownNames[gKey]
+                ?: TextUtils.prettifySkyblockId(gKey)
+            registerItemMeta(gKey, gKey, fallbackName, "", emptyList())
             addSource(
                 gKey,
                 StorageSourceRef(
@@ -400,12 +452,107 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             updatedAtMs = System.currentTimeMillis(),
             items = items
         )
+        persistStoragesSnapshot(mc.player?.gameProfile?.name ?: "")
+    }
+
+    private fun scanStorageOverview(mc: Minecraft, screen: AbstractContainerScreen<*>) {
+        val slots = screen.menu.slots
+        val containerSlots = maxOf(0, slots.size - 36)
+        if (containerSlots < 45) return
+
+        val foundEc = LinkedHashSet<Int>()
+        val foundBp = LinkedHashSet<Int>()
+
+        for (i in 9 until minOf(18, containerSlots)) {
+            val stack = slots[i].item
+            if (stack.isEmpty) continue
+            val name = TextUtils.clean(stack.hoverName.string)
+            val match = ecOverviewRegex.find(name) ?: continue
+            val page = match.groupValues[1].toIntOrNull() ?: continue
+            val loreJoined = TextUtils.loreLines(stack, 8).joinToString(" ").lowercase()
+            if (!name.contains("locked", ignoreCase = true) && !loreJoined.contains("locked")) {
+                foundEc.add(page)
+            }
+        }
+
+        for (i in 27 until minOf(45, containerSlots)) {
+            val stack = slots[i].item
+            if (stack.isEmpty) continue
+            val name = TextUtils.clean(stack.hoverName.string)
+            val lower = name.lowercase()
+            if (lower.contains("empty") || lower.contains("locked") || lower.isBlank()) continue
+            val slotNum = bpSlotRegex.find(name)?.groupValues?.get(1)?.toIntOrNull() ?: (i - 27 + 1)
+            val loreJoined = TextUtils.loreLines(stack, 8).joinToString(" ").lowercase()
+            if (!loreJoined.contains("empty backpack slot") && !loreJoined.contains("locked")) {
+                foundBp.add(slotNum)
+            }
+        }
+
+        if (foundEc.isNotEmpty() || foundBp.isNotEmpty()) {
+            storageOverviewScanned = true
+            expectedEcPages.clear()
+            expectedEcPages.addAll(foundEc)
+            expectedBackpacks.clear()
+            expectedBackpacks.addAll(foundBp)
+            persistStoragesSnapshot(mc.player?.gameProfile?.name ?: "")
+        }
+    }
+
+    private fun persistStoragesSnapshot(playerName: String) {
         val snap = PlayerStoragesSnapshot(
             updatedAtMs = System.currentTimeMillis(),
-            playerName = mc.player?.gameProfile?.name ?: "",
-            storages = LinkedHashMap(capturedStorages)
+            playerName = playerName,
+            storages = LinkedHashMap(capturedStorages),
+            storageOverviewScanned = storageOverviewScanned,
+            expectedEcPages = expectedEcPages.sorted(),
+            expectedBackpacks = expectedBackpacks.sorted()
         )
         writer.submitStorages(snap)
+    }
+
+    fun getScanAudit(islandChests: IslandChestTracker, mc: Minecraft): StorageScanAudit =
+        evaluateScanAudit(
+            capturedKeys = capturedStorages.keys,
+            overviewScanned = storageOverviewScanned,
+            expectedEc = expectedEcPages,
+            expectedBp = expectedBackpacks,
+            missingIslandChests = islandChests.countMissingNearbyChests(mc),
+            totalIslandChests = islandChests.summary().chestCount
+        )
+
+    internal fun evaluateScanAudit(
+        capturedKeys: Set<String>,
+        overviewScanned: Boolean,
+        expectedEc: Collection<Int>,
+        expectedBp: Collection<Int>,
+        missingIslandChests: Int,
+        totalIslandChests: Int
+    ): StorageScanAudit {
+        val missing = ArrayList<String>()
+
+        if (!overviewScanned) {
+            missing.add("Open /storage menu once to verify EC & Backpacks")
+        } else {
+            for (ec in expectedEc.sorted()) {
+                if ("ec_$ec" !in capturedKeys) missing.add("Ender Chest page $ec not scanned")
+            }
+            for (bp in expectedBp.sorted()) {
+                if ("bp_$bp" !in capturedKeys) missing.add("Backpack #$bp not scanned")
+            }
+        }
+
+        val hasVault = capturedKeys.any { it.startsWith("personal_vault") }
+        if (!hasVault) {
+            missing.add("Personal Vault not scanned")
+        }
+
+        if (missingIslandChests > 0) {
+            missing.add("$missingIslandChests nearby island chest(s) not scanned")
+        } else if (totalIslandChests == 0) {
+            missing.add("No island chests scanned yet")
+        }
+
+        return StorageScanAudit(overviewChecked = overviewScanned, missingItems = missing)
     }
 
     private fun syncSkyblockApiIfNeeded(force: Boolean) {

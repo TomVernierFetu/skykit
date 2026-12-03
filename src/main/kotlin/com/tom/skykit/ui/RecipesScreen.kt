@@ -176,6 +176,9 @@ class RecipesScreen(
         recipes.loadRecipesAsync()
         catalogCache = storages.buildUnifiedCatalog(minecraft, islandChests)
         cachedPlan = null
+        selectedRecipeId?.let { id ->
+            recipes.pinnedAmountFor(id)?.let { targetAmount = it }
+        }
 
         val px = panelX
         val py = panelY
@@ -302,8 +305,10 @@ class RecipesScreen(
         drawBevelBox(graphics, px + pad, py + 3, pw - pad * 2, 16, 0xFF1A1E28.toInt(), 0xFF33394A.toInt())
         graphics.text(font, title, px + pad + 6, py + 7, 0xFFE6EEF8.toInt())
 
-        val statusW = font.width(recipes.statusDetail)
-        graphics.text(font, recipes.statusDetail, px + pw - pad - 6 - statusW, py + 7, 0xFF66EE99.toInt())
+        val pinNotice = recipes.currentPinNotice()
+        val topRightText = pinNotice ?: "${recipes.statusDetail} | ★ ${recipes.pinnedList().size}/${RecipeTracker.MAX_PINNED_RECIPES}"
+        val statusW = font.width(topRightText)
+        graphics.text(font, topRightText, px + pw - pad - 6 - statusW, py + 7, if (pinNotice != null) 0xFFFF7766.toInt() else 0xFF66EE99.toInt())
 
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
 
@@ -447,18 +452,25 @@ class RecipesScreen(
         val icon = TextUtils.IconCache.resolve(selected.skyblockId, selected.skyblockId, selected.displayName, selected.mcItemId)
         graphics.item(icon, padX, ry + 7)
 
-        val pinW = 64
+        val pinW = 74
         val pinH = 16
         val pinX = padX + innerW - pinW
         val pinY = ry + 7
         val isPinned = recipes.isPinned(selected.skyblockId)
+        val pinnedCount = recipes.pinnedList().size
+        val atLimit = !isPinned && pinnedCount >= RecipeTracker.MAX_PINNED_RECIPES
         val pinHover = mouseX in pinX until (pinX + pinW) && mouseY in pinY until (pinY + pinH)
         drawBevelBox(
             graphics, pinX, pinY, pinW, pinH,
-            if (isPinned) 0xFF3A3414.toInt() else if (pinHover) 0xFF283042.toInt() else 0xFF1E2432.toInt(),
-            if (isPinned) 0xFFE6C230.toInt() else 0xFF52627E.toInt()
+            if (isPinned) 0xFF3A3414.toInt() else if (atLimit) 0xFF2D1E22.toInt() else if (pinHover) 0xFF283042.toInt() else 0xFF1E2432.toInt(),
+            if (isPinned) 0xFFE6C230.toInt() else if (atLimit) 0xFF884444.toInt() else 0xFF52627E.toInt()
         )
-        graphics.centeredText(font, if (isPinned) "★ Pinned" else "☆ Pin HUD", pinX + pinW / 2, pinY + 4, if (isPinned) 0xFFFFE57F.toInt() else 0xFFE0E6F2.toInt())
+        val pinLabel = when {
+            isPinned -> "★ Pinned"
+            atLimit -> "Max $pinnedCount/${RecipeTracker.MAX_PINNED_RECIPES}"
+            else -> "☆ Pin ($pinnedCount/${RecipeTracker.MAX_PINNED_RECIPES})"
+        }
+        graphics.centeredText(font, pinLabel, pinX + pinW / 2, pinY + 4, if (isPinned) 0xFFFFE57F.toInt() else if (atLimit) 0xFFFF9999.toInt() else 0xFFE0E6F2.toInt())
         pinBtnBounds = intArrayOf(pinX, pinY, pinW, pinH)
 
         val titleMaxW = max(50, pinX - (padX + 20) - 6)
@@ -680,6 +692,7 @@ class RecipesScreen(
         for (row in recipeHitboxes) {
             if (mx in row.x.toDouble()..(row.x + row.w).toDouble() && my in row.y.toDouble()..(row.y + row.h).toDouble()) {
                 selectedRecipeId = row.recipe.skyblockId
+                targetAmount = recipes.pinnedAmountFor(row.recipe.skyblockId) ?: 1
                 planScrollOffset = 0
                 cachedPlan = null
                 collapsedPaths.clear()

@@ -20,6 +20,8 @@ data class SkyKitConfigData(
     var highlightFoundChests: Boolean = true,
     var showRecipeHud: Boolean = true,
     var recipeHudInInventoryOnly: Boolean = true,
+    var hideRecipeHudInDungeon: Boolean = true,
+    var hideRecipeHudOutsideSkyblock: Boolean = true,
     var notifyRecipeMaterials: Boolean = true,
     var recipeHudX: Int = -1,
     var recipeHudY: Int = 8,
@@ -29,6 +31,7 @@ data class SkyKitConfigData(
     var onlyCrystalHollows: Boolean = true,
     var leftClickEtherwarp: Boolean = true,
     var etherwarpRequireSneak: Boolean = true,
+    var skipFrontPerspective: Boolean = true,
     // Module Animations
     var animEnabled: Boolean = true,
     var animSize: Float = 0.5f,
@@ -56,6 +59,7 @@ object SkyKitConfig {
         private set
 
     // Accesseurs rapides sans allocation pour les mixins Java
+    @JvmStatic fun isSkipFrontPerspectiveActive(): Boolean = data.qolEnabled && data.skipFrontPerspective
     @JvmStatic fun isAnimActive(): Boolean = data.animEnabled
     @JvmStatic val animSize get() = data.animSize
     @JvmStatic val animX get() = data.animX
@@ -104,6 +108,8 @@ object SkyKitConfig {
             highlightFoundChests = loaded.highlightFoundChests,
             showRecipeHud = loaded.showRecipeHud,
             recipeHudInInventoryOnly = loaded.recipeHudInInventoryOnly,
+            hideRecipeHudInDungeon = loaded.hideRecipeHudInDungeon,
+            hideRecipeHudOutsideSkyblock = loaded.hideRecipeHudOutsideSkyblock,
             notifyRecipeMaterials = loaded.notifyRecipeMaterials,
             recipeHudX = loaded.recipeHudX.coerceIn(-1, 4096),
             recipeHudY = loaded.recipeHudY.coerceIn(0, 4096),
@@ -112,6 +118,7 @@ object SkyKitConfig {
             onlyCrystalHollows = loaded.onlyCrystalHollows,
             leftClickEtherwarp = loaded.leftClickEtherwarp,
             etherwarpRequireSneak = loaded.etherwarpRequireSneak,
+            skipFrontPerspective = loaded.skipFrontPerspective,
             animEnabled = loaded.animEnabled,
             animSize = if (loaded.animSize.isFinite()) loaded.animSize.coerceIn(0.1f, 3.0f) else 0.5f,
             animX = if (loaded.animX.isFinite()) loaded.animX.coerceIn(-2.5f, 2.5f) else 0.0f,
@@ -156,6 +163,8 @@ object SkyKitConfig {
         data.highlightFoundChests = true
         data.showRecipeHud = true
         data.recipeHudInInventoryOnly = true
+        data.hideRecipeHudInDungeon = true
+        data.hideRecipeHudOutsideSkyblock = true
         data.notifyRecipeMaterials = true
         data.recipeHudX = -1
         data.recipeHudY = 8
@@ -168,6 +177,7 @@ object SkyKitConfig {
         data.onlyCrystalHollows = true
         data.leftClickEtherwarp = true
         data.etherwarpRequireSneak = true
+        data.skipFrontPerspective = true
         save()
     }
 

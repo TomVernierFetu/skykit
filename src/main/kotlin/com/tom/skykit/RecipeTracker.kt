@@ -14,8 +14,12 @@ import net.minecraft.resources.Identifier
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.text.NumberFormat
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class RecipeKind(val label: String) {
     CRAFTING("Craft"),
@@ -91,7 +95,52 @@ class RecipeTracker(
     private val islandChests: IslandChestTracker,
     private val storages: StorageTracker
 ) {
+    companion object {
+        const val MAX_PINNED_RECIPES = 3
+
+        // Filtre les noeuds visibles dans le HUD d'inventaire (sous-recettes repliees par defaut)
+        fun filterHudTreeNodes(
+            nodes: List<CraftPlanNode>,
+            recipeId: String,
+            expandedKeys: Set<String>
+        ): List<CraftPlanNode> {
+            val out = ArrayList<CraftPlanNode>()
+            var hiddenPrefix: String? = null
+            for (node in nodes) {
+                if (hiddenPrefix != null) {
+                    if (node.nodePath.startsWith("$hiddenPrefix/")) {
+                        continue
+                    } else {
+                        hiddenPrefix = null
+                    }
+                }
+                out.add(node)
+                if (node.hasChildren && "$recipeId:${node.nodePath}" !in expandedKeys) {
+                    hiddenPrefix = node.nodePath
+                }
+            }
+            return out
+        }
+    }
+
     enum class RepoState { IDLE, LOADING, READY, NOT_FOUND, ERROR }
+
+    enum class HudActionType { TOGGLE_PIN_FOLD, TOGGLE_NODE_FOLD, DEC_AMOUNT, INC_AMOUNT, UNPIN }
+
+    private data class HudHitbox(
+        val type: HudActionType,
+        val targetKey: String,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int
+    )
+
+    private data class PinMonitorState(
+        var targetAmount: Int,
+        val materialReady: MutableMap<String, Boolean>,
+        var recipeReady: Boolean
+    )
 
     private val recipes = LinkedHashMap<String, SkyblockRecipe>()
     private val itemNames = HashMap<String, String>()
@@ -110,16 +159,26 @@ class RecipeTracker(
     var repoGeneration: Int = 0
         private set
 
+    @Volatile
+    var lastPinNotice: String? = null
+        private set
+    private var lastPinNoticeExpireMs = 0L
+
     private val loadingFlag = AtomicBoolean(false)
 
-    private var cachedHudPlan: CraftPlan? = null
+    private var cachedHudPlans: List<CraftPlan> = emptyList()
+    private var cachedHudPinKey = ""
     private var cachedHudGeneration = -1
     private var lastHudRefreshMs = 0L
 
-    private var monitoredPinKey = ""
-    private val monitoredMaterialReady = HashMap<String, Boolean>()
-    private var monitoredRecipeReady = false
+    private val hudCollapsedPins = HashSet<String>()
+    private val hudExpandedNodes = HashSet<String>()
+    private val containerHudHitboxes = ArrayList<HudHitbox>()
+
+    private val monitoredPins = HashMap<String, PinMonitorState>()
     private var progressTickCounter = 0
+
+    private val numFormat: NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
 
     // Bounds courants du HUD dans l'inventaire pour permettre le glisser-deposer direct
     var lastContainerHudBounds: IntArray? = null
@@ -258,17 +317,24 @@ class RecipeTracker(
                 runCatching {
                     val raw = Files.readString(file, StandardCharsets.UTF_8)
                     val obj = JsonParser.parseString(raw).asJsonObject
-                    val id = obj.get("internalname")?.asString?.uppercase() ?: return@runCatching
-                    val disp = TextUtils.clean(obj.get("displayname")?.asString ?: "")
-                        .ifEmpty { TextUtils.prettifySkyblockId(id) }
+                    val rawId = obj.get("internalname")?.asString?.uppercase() ?: return@runCatching
+                    val id = TextUtils.canonicalSkyblockId(rawId)
+                    val disp = TextUtils.legacyDisplayName(id)
+                        ?: TextUtils.clean(obj.get("displayname")?.asString ?: "")
+                            .ifEmpty { TextUtils.prettifySkyblockId(id) }
                     val rawMc = obj.get("itemid")?.asString ?: ""
                     val damage = obj.get("damage")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
                     val nbtTag = obj.get("nbttag")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
                     val visual = TextUtils.parseNeuVisualTemplate(rawMc, damage, nbtTag)
                     val mcId = visual.mcItemId
                     loadedNames[id] = disp
-                    if (mcId.isNotEmpty()) loadedMcIds[id] = mcId
+                    if (rawId != id) loadedNames.putIfAbsent(rawId, disp)
+                    if (mcId.isNotEmpty()) {
+                        loadedMcIds[id] = mcId
+                        if (rawId != id) loadedMcIds.putIfAbsent(rawId, mcId)
+                    }
                     loadedVisuals[id] = visual
+                    if (rawId != id) loadedVisuals.putIfAbsent(rawId, visual)
 
                     parseNeuRecipe(id, disp, mcId, obj)?.let { recipe ->
                         loadedRecipes[id] = recipe
@@ -277,7 +343,7 @@ class RecipeTracker(
             }
         }
 
-        TextUtils.IconCache.registerNeuTemplates(loadedVisuals)
+        TextUtils.IconCache.registerNeuTemplates(loadedVisuals, loadedNames)
         synchronized(this) {
             recipes.clear()
             recipes.putAll(loadedRecipes)
@@ -367,7 +433,7 @@ class RecipeTracker(
         val trimmed = token.trim()
         if (trimmed.isEmpty()) return null
         val parts = trimmed.split(':', limit = 2)
-        val rawId = parts[0].trim().uppercase()
+        val rawId = TextUtils.canonicalSkyblockId(parts[0])
         if (rawId.isEmpty()) return null
         val qty = parts.getOrNull(1)?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         return rawId to qty
@@ -375,42 +441,80 @@ class RecipeTracker(
 
     fun allRecipes(): List<SkyblockRecipe> = synchronized(this) { recipes.values.toList() }
 
-    fun recipeFor(skyblockId: String): SkyblockRecipe? = synchronized(this) { recipes[skyblockId.uppercase()] }
+    fun recipeFor(skyblockId: String): SkyblockRecipe? = synchronized(this) {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        recipes[canon] ?: recipes[skyblockId.uppercase()]
+    }
 
     fun pinnedList(): List<PinnedRecipeEntry> = pinnedRecipes.toList()
 
-    fun isPinned(skyblockId: String): Boolean = pinnedRecipes.any { it.skyblockId.equals(skyblockId, ignoreCase = true) }
+    fun isPinned(skyblockId: String): Boolean {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        return pinnedRecipes.any { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+    }
+
+    fun pinnedAmountFor(skyblockId: String): Int? {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        return pinnedRecipes.firstOrNull { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }?.amount
+    }
+
+    fun currentPinNotice(): String? {
+        val msg = lastPinNotice ?: return null
+        if (System.currentTimeMillis() > lastPinNoticeExpireMs) {
+            lastPinNotice = null
+            return null
+        }
+        return msg
+    }
 
     fun togglePin(skyblockId: String, amount: Int): Boolean {
-        val upper = skyblockId.uppercase()
-        val existingIdx = pinnedRecipes.indexOfFirst { it.skyblockId == upper }
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        val existingIdx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
         val pinnedNow = if (existingIdx >= 0) {
             pinnedRecipes.removeAt(existingIdx)
+            hudCollapsedPins.remove(canon)
+            lastPinNotice = null
+            false
+        } else if (pinnedRecipes.size >= MAX_PINNED_RECIPES) {
+            lastPinNotice = "Max $MAX_PINNED_RECIPES recipes pinned!"
+            lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
             false
         } else {
-            pinnedRecipes.clear()
-            pinnedRecipes.add(PinnedRecipeEntry(upper, amount.coerceIn(1, 999)))
+            pinnedRecipes.add(PinnedRecipeEntry(canon, amount.coerceIn(1, 999)))
+            lastPinNotice = null
             true
         }
-        cachedHudPlan = null
-        monitoredPinKey = ""
-        monitoredMaterialReady.clear()
-        monitoredRecipeReady = false
+        invalidateHudAndMonitors()
         writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         return pinnedNow
     }
 
-    fun updatePinnedAmount(skyblockId: String, amount: Int) {
-        val upper = skyblockId.uppercase()
-        val idx = pinnedRecipes.indexOfFirst { it.skyblockId == upper }
-        if (idx >= 0) {
-            pinnedRecipes[idx] = PinnedRecipeEntry(upper, amount.coerceIn(1, 999))
-            cachedHudPlan = null
-            monitoredPinKey = ""
-            monitoredMaterialReady.clear()
-            monitoredRecipeReady = false
+    fun unpin(skyblockId: String): Boolean {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        val removed = pinnedRecipes.removeIf { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+        if (removed) {
+            hudCollapsedPins.remove(canon)
+            invalidateHudAndMonitors()
             writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
         }
+        return removed
+    }
+
+    fun updatePinnedAmount(skyblockId: String, amount: Int) {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        val idx = pinnedRecipes.indexOfFirst { TextUtils.canonicalSkyblockId(it.skyblockId) == canon }
+        if (idx >= 0) {
+            pinnedRecipes[idx] = PinnedRecipeEntry(canon, amount.coerceIn(1, 999))
+            invalidateHudAndMonitors()
+            writer.submitTrackedRecipes(TrackedRecipesSnapshot(schemaVersion = 1, pinned = pinnedRecipes.toList()))
+        }
+    }
+
+    private fun invalidateHudAndMonitors() {
+        cachedHudPlans = emptyList()
+        cachedHudPinKey = ""
+        val activeIds = pinnedRecipes.map { it.skyblockId }.toSet()
+        monitoredPins.keys.retainAll(activeIds)
     }
 
     fun buildCraftPlan(
@@ -426,7 +530,7 @@ class RecipeTracker(
         val catalogNames = HashMap<String, String>()
 
         for (item in catalog) {
-            val id = item.skyblockId.uppercase()
+            val id = TextUtils.canonicalSkyblockId(item.skyblockId)
             if (id.isEmpty()) continue
             val cnt = item.totalCount.toLong()
             available[id] = (available[id] ?: 0L) + cnt
@@ -464,11 +568,12 @@ class RecipeTracker(
                 else -> CraftNodeStatus.MISSING
             }
 
-            val disp = catalogNames[id]
+            val disp = TextUtils.legacyDisplayName(id)
                 ?: synchronized(this) { itemNames[id] }
+                ?: catalogNames[id]
                 ?: TextUtils.prettifySkyblockId(id)
-            val mcId = catalogMcIds[id]
-                ?: synchronized(this) { itemMcIds[id] }
+            val mcId = synchronized(this) { itemMcIds[id] }
+                ?: catalogMcIds[id]
                 ?: ""
 
             val nodePath = if (parentPath == null) "$id#$siblingIdx" else "$parentPath/$id#$siblingIdx"
@@ -523,11 +628,12 @@ class RecipeTracker(
         }
 
         val rawList = rawNeededTotals.map { (id, totNeed) ->
-            val disp = catalogNames[id]
+            val disp = TextUtils.legacyDisplayName(id)
                 ?: synchronized(this) { itemNames[id] }
+                ?: catalogNames[id]
                 ?: TextUtils.prettifySkyblockId(id)
-            val mcId = catalogMcIds[id]
-                ?: synchronized(this) { itemMcIds[id] }
+            val mcId = synchronized(this) { itemMcIds[id] }
+                ?: catalogMcIds[id]
                 ?: ""
             RawMaterialNeed(
                 skyblockId = id,
@@ -552,42 +658,54 @@ class RecipeTracker(
     }
 
     fun buildHudPreviewLines(mc: Minecraft): List<String> {
-        val pin = pinnedRecipes.firstOrNull()
-        val recipe = pin?.let { recipeFor(it.skyblockId) }
-        if (pin != null && recipe != null) {
+        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        val plans = if (activePins.isNotEmpty()) {
             val catalog = storages.buildUnifiedCatalog(mc, islandChests)
-            val plan = buildCraftPlan(recipe, pin.amount, catalog)
-            return formatHudLines(recipe, pin.amount, plan)
+            activePins.mapNotNull { pin -> recipeFor(pin.skyblockId)?.let { buildCraftPlan(it, pin.amount, catalog) } }
+        } else emptyList()
+
+        if (plans.isNotEmpty()) {
+            return formatCompactHudLines(plans)
         }
         return listOf(
             "§6⚒ Titanium Drill DR-X655 §7(§eSample HUD§7)",
-            " §a✓ §fCorleonite: §e30§7/30",
-            " §c✗ §fRefined Titanium: §e4§7/32",
-            " §c✗ §fSludge Juice: §e1,200§7/5,120",
-            " §8... +5 more"
+            " §b▶ §fGemstone Mixture §7(§e0§7/16)",
+            " §b▶ §fMithril Plate §7(§e0§7/10)",
+            " §a✓ §fCorleonite §7(§a30§7/30)",
+            " §c✗ §fRefined Titanium §7(§e4§7/32)"
         )
     }
 
-    private fun formatHudLines(recipe: SkyblockRecipe, amount: Int, plan: CraftPlan): List<String> {
+    private fun formatCompactHudLines(plans: List<CraftPlan>): List<String> {
         val lines = ArrayList<String>()
-        val headerStatus = if (plan.allReady) "§aREADY" else "§e${plan.rawMaterials.count { it.missing > 0L }} missing"
-        val qtyTag = if (amount > 1) " x$amount" else ""
-        lines.add("§6⚒ ${recipe.displayName}$qtyTag §7($headerStatus§7)")
-
-        val topRaw = plan.rawMaterials.take(6)
-        for (raw in topRaw) {
-            val icon = if (raw.missing == 0L) "§a✓" else "§c✗"
-            val have = (raw.totalNeeded - raw.missing).coerceAtLeast(0L)
-            lines.add(" $icon §f${raw.displayName}: §e$have§7/${raw.totalNeeded}")
+        for (plan in plans) {
+            val headerStatus = if (plan.allReady) "§aREADY" else "§e${plan.rawMaterials.count { it.missing > 0L }} missing"
+            val qtyTag = if (plan.targetAmount > 1) " §bx${plan.targetAmount}" else ""
+            lines.add("§b▼ §6${plan.recipe.displayName}$qtyTag §7($headerStatus§7)")
+            val visibleNodes = filterHudTreeNodes(plan.nodes, plan.recipe.skyblockId, hudExpandedNodes)
+            val maxPerRecipe = if (plans.size > 1) 6 else 12
+            for (node in visibleNodes.take(maxPerRecipe)) {
+                val indent = " ".repeat(1 + min(node.depth, 3) * 2)
+                val statusGlyph = when (node.status) {
+                    CraftNodeStatus.READY -> "§a✓"
+                    CraftNodeStatus.CRAFTABLE -> "§e⚒"
+                    CraftNodeStatus.MISSING -> "§c✗"
+                }
+                val arrow = if (node.hasChildren) {
+                    if ("${plan.recipe.skyblockId}:${node.nodePath}" in hudExpandedNodes) "§b▼ " else "§b▶ "
+                } else ""
+                lines.add("$indent$arrow$statusGlyph §f${node.displayName} §7(§e${numFormat.format(node.totalStockCount)}§7/${numFormat.format(node.neededCount)})")
+            }
+            if (visibleNodes.size > maxPerRecipe) {
+                lines.add(" §8... +${visibleNodes.size - maxPerRecipe} more")
+            }
         }
-        val extra = plan.rawMaterials.size - topRaw.size
-        if (extra > 0) lines.add(" §8... +$extra more")
         return lines
     }
 
     fun measureHudBox(mc: Minecraft, lines: List<String>): Pair<Int, Int> {
         val font = mc.font
-        val boxW = (lines.maxOfOrNull { font.width(it) } ?: 120) + 12
+        val boxW = (lines.maxOfOrNull { font.width(it) } ?: 120) + 14
         val boxH = lines.size * 11 + 8
         return boxW to boxH
     }
@@ -622,105 +740,288 @@ class RecipeTracker(
     }
 
     // Retourne la liste des messages chat a envoyer lorsqu'un materiau ou tout le craft devient pret
-    internal fun evaluateProgressNotifications(plan: CraftPlan): List<String> {
-        val pinKey = "${plan.recipe.skyblockId}:${plan.targetAmount}"
-        if (monitoredPinKey != pinKey) {
-            monitoredPinKey = pinKey
-            monitoredMaterialReady.clear()
-            for (raw in plan.rawMaterials) {
-                monitoredMaterialReady[raw.skyblockId] = (raw.missing == 0L)
-            }
-            monitoredRecipeReady = plan.allReady
-            return emptyList()
-        }
+    internal fun evaluateProgressNotifications(plan: CraftPlan): List<String> =
+        evaluateMultiProgressNotifications(listOf(plan))
 
+    internal fun evaluateMultiProgressNotifications(plans: List<CraftPlan>): List<String> {
+        val activeIds = plans.map { it.recipe.skyblockId }.toSet()
+        monitoredPins.keys.retainAll(activeIds)
         val alerts = ArrayList<String>()
-        for (raw in plan.rawMaterials) {
-            val isReady = raw.missing == 0L
-            val wasReady = monitoredMaterialReady[raw.skyblockId] ?: false
-            if (!wasReady && isReady) {
-                alerts.add("§b[SkyKit]§a ✓ Material farmed: §f${raw.displayName} §7(§a${raw.totalNeeded}/${raw.totalNeeded}§7)")
+
+        for (plan in plans) {
+            val id = plan.recipe.skyblockId
+            val existing = monitoredPins[id]
+            if (existing == null || existing.targetAmount != plan.targetAmount) {
+                val map = HashMap<String, Boolean>()
+                for (raw in plan.rawMaterials) {
+                    map[raw.skyblockId] = (raw.missing == 0L)
+                }
+                monitoredPins[id] = PinMonitorState(plan.targetAmount, map, plan.allReady)
+                continue
             }
-            monitoredMaterialReady[raw.skyblockId] = isReady
+
+            for (raw in plan.rawMaterials) {
+                val isReady = raw.missing == 0L
+                val wasReady = existing.materialReady[raw.skyblockId] ?: false
+                if (!wasReady && isReady) {
+                    alerts.add("§b[SkyKit]§a ✓ Material farmed: §f${raw.displayName} §7(§a${raw.totalNeeded}/${raw.totalNeeded}§7)")
+                }
+                existing.materialReady[raw.skyblockId] = isReady
+            }
+            if (!existing.recipeReady && plan.allReady) {
+                alerts.add("§b[SkyKit]§a ★ Craft ready! §fAll materials for §6${plan.recipe.displayName} §fare ready!")
+            }
+            existing.recipeReady = plan.allReady
         }
-        if (!monitoredRecipeReady && plan.allReady) {
-            alerts.add("§b[SkyKit]§a ★ Craft ready! §fAll materials for §6${plan.recipe.displayName} §fare ready!")
-        }
-        monitoredRecipeReady = plan.allReady
         return alerts
     }
 
     fun tickProgress(mc: Minecraft) {
         if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.notifyRecipeMaterials) return
-        val pin = pinnedRecipes.firstOrNull() ?: return
-        if (!collector.isOnSkyblock(mc)) return
+        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        if (activePins.isEmpty() || !collector.isOnSkyblock(mc)) return
         progressTickCounter++
         if (progressTickCounter < 20) return
         progressTickCounter = 0
 
-        val recipe = recipeFor(pin.skyblockId) ?: return
-        val catalog = storages.buildUnifiedCatalog(mc, islandChests)
-        val plan = buildCraftPlan(recipe, pin.amount, catalog)
-        cachedHudPlan = plan
-        cachedHudGeneration = repoGeneration
-        lastHudRefreshMs = System.currentTimeMillis()
+        val plans = refreshCachedPlansIfNeeded(mc, force = true)
+        if (plans.isEmpty()) return
 
-        val alerts = evaluateProgressNotifications(plan)
+        val alerts = evaluateMultiProgressNotifications(plans)
         for (msg in alerts) {
             mc.gui.hud.chat.addClientSystemMessage(Component.literal(msg))
         }
     }
 
-    private fun refreshCachedPlanIfNeeded(mc: Minecraft, pin: PinnedRecipeEntry, recipe: SkyblockRecipe): CraftPlan? {
+    private fun refreshCachedPlansIfNeeded(mc: Minecraft, force: Boolean = false): List<CraftPlan> {
+        val activePins = pinnedRecipes.take(MAX_PINNED_RECIPES)
+        if (activePins.isEmpty()) {
+            cachedHudPlans = emptyList()
+            cachedHudPinKey = ""
+            return emptyList()
+        }
+        val pinKey = activePins.joinToString("|") { "${it.skyblockId}:${it.amount}" }
         val now = System.currentTimeMillis()
-        val curPlan = cachedHudPlan
         val gen = repoGeneration
-        if (curPlan == null || cachedHudGeneration != gen || curPlan.recipe.skyblockId != pin.skyblockId ||
-            curPlan.targetAmount != pin.amount || now - lastHudRefreshMs > 1500L
-        ) {
+        if (force || cachedHudPlans.isEmpty() || cachedHudGeneration != gen || cachedHudPinKey != pinKey || now - lastHudRefreshMs > 1500L) {
             val catalog = storages.buildUnifiedCatalog(mc, islandChests)
-            cachedHudPlan = buildCraftPlan(recipe, pin.amount, catalog)
+            cachedHudPlans = activePins.mapNotNull { pin ->
+                recipeFor(pin.skyblockId)?.let { buildCraftPlan(it, pin.amount, catalog) }
+            }
+            cachedHudPinKey = pinKey
             cachedHudGeneration = gen
             lastHudRefreshMs = now
         }
-        return cachedHudPlan
+        return cachedHudPlans
     }
 
-    fun renderContainerHud(gui: GuiGraphicsExtractor, mc: Minecraft) {
-        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.showRecipeHud) {
+    private fun shouldDisplayHud(mc: Minecraft, containerMode: Boolean): Boolean {
+        val cfg = SkyKitConfig.data
+        if (!cfg.trackerEnabled || !cfg.showRecipeHud) return false
+        if (!containerMode && cfg.recipeHudInInventoryOnly) return false
+        if (cfg.hideRecipeHudOutsideSkyblock && !collector.isOnSkyblock(mc)) return false
+        if (cfg.hideRecipeHudInDungeon && collector.isInDungeon(mc)) return false
+        return pinnedRecipes.isNotEmpty()
+    }
+
+    private sealed class HudRenderRow {
+        data class Header(
+            val recipeId: String,
+            val collapsed: Boolean,
+            val title: String,
+            val status: String
+        ) : HudRenderRow()
+
+        data class Node(
+            val recipeId: String,
+            val node: CraftPlanNode,
+            val expanded: Boolean,
+            val label: String
+        ) : HudRenderRow()
+    }
+
+    fun renderContainerHud(gui: GuiGraphicsExtractor, mc: Minecraft, mouseX: Int = -1, mouseY: Int = -1) {
+        containerHudHitboxes.clear()
+        if (!shouldDisplayHud(mc, containerMode = true)) {
             lastContainerHudBounds = null
             return
         }
-        val pin = pinnedRecipes.firstOrNull() ?: run {
+        val plans = refreshCachedPlansIfNeeded(mc)
+        if (plans.isEmpty()) {
             lastContainerHudBounds = null
             return
         }
-        if (!collector.isOnSkyblock(mc)) {
-            lastContainerHudBounds = null
-            return
+
+        val font = mc.font
+        val rows = ArrayList<HudRenderRow>()
+        val controlsReserveW = 40 // [-][+][x]
+        var maxContentW = 148
+
+        for (plan in plans) {
+            val id = plan.recipe.skyblockId
+            val pinCollapsed = id in hudCollapsedPins
+            val qtyTag = if (plan.targetAmount > 1) " §bx${plan.targetAmount}" else ""
+            val statusTag = if (plan.allReady) "§aREADY" else "§e${plan.rawMaterials.count { it.missing > 0L }}m"
+            val title = "${plan.recipe.displayName}$qtyTag"
+            maxContentW = max(maxContentW, 12 + font.width(title) + 6 + font.width(statusTag) + controlsReserveW)
+            rows.add(HudRenderRow.Header(id, pinCollapsed, title, statusTag))
+
+            if (!pinCollapsed) {
+                val visibleNodes = filterHudTreeNodes(plan.nodes, id, hudExpandedNodes)
+                for (node in visibleNodes) {
+                    val expanded = "$id:${node.nodePath}" in hudExpandedNodes
+                    val indentPx = 6 + min(node.depth, 3) * 8
+                    val stGlyph = when (node.status) {
+                        CraftNodeStatus.READY -> "§a✓"
+                        CraftNodeStatus.CRAFTABLE -> "§e⚒"
+                        CraftNodeStatus.MISSING -> "§c✗"
+                    }
+                    val arrow = if (node.hasChildren) (if (expanded) "§b▼ " else "§b▶ ") else ""
+                    val label = "$arrow$stGlyph §f${node.displayName} §7(§e${numFormat.format(node.totalStockCount)}§7/${numFormat.format(node.neededCount)})"
+                    maxContentW = max(maxContentW, indentPx + font.width(label) + 4)
+                    rows.add(HudRenderRow.Node(id, node, expanded, label))
+                }
+            }
         }
-        val recipe = recipeFor(pin.skyblockId) ?: run {
-            lastContainerHudBounds = null
-            return
-        }
-        val plan = refreshCachedPlanIfNeeded(mc, pin, recipe) ?: return
-        val lines = formatHudLines(recipe, pin.amount, plan)
-        val (boxW, boxH) = measureHudBox(mc, lines)
+
+        val boxW = min(246, maxContentW + 12)
+        val rowH = 12
+        val headerGap = 3
+        val headerCount = rows.count { it is HudRenderRow.Header }
+        val boxH = rows.size * rowH + max(0, headerCount - 1) * headerGap + 8
         val (x, y) = resolveHudPosition(mc, boxW, boxH)
         lastContainerHudBounds = intArrayOf(x, y, boxW, boxH)
-        drawHudBox(gui, mc, lines, x, y, boxW, boxH)
+
+        gui.fill(x, y, x + boxW, y + boxH, 0xCC10131A.toInt())
+        gui.outline(x, y, boxW, boxH, 0xFF3E4B63.toInt())
+
+        var curY = y + 4
+        var firstHeader = true
+        for (row in rows) {
+            when (row) {
+                is HudRenderRow.Header -> {
+                    if (!firstHeader) curY += headerGap
+                    firstHeader = false
+                    gui.fill(x + 2, curY, x + boxW - 2, curY + rowH - 1, 0xFF1A202D.toInt())
+
+                    val arrowStr = if (row.collapsed) "§b▶" else "§b▼"
+                    gui.text(font, arrowStr, x + 5, curY + 2, 0xFFFFFFFF.toInt(), false)
+
+                    val btnY = curY + 1
+                    val btnSize = 10
+                    val xUnpin = x + boxW - 4 - btnSize
+                    val xPlus = xUnpin - 2 - btnSize
+                    val xMinus = xPlus - 2 - btnSize
+
+                    drawHudMiniButton(gui, mc, xMinus, btnY, btnSize, "-", mouseX, mouseY, 0xFF475569.toInt())
+                    containerHudHitboxes.add(HudHitbox(HudActionType.DEC_AMOUNT, row.recipeId, xMinus, btnY, btnSize, btnSize))
+
+                    drawHudMiniButton(gui, mc, xPlus, btnY, btnSize, "+", mouseX, mouseY, 0xFF475569.toInt())
+                    containerHudHitboxes.add(HudHitbox(HudActionType.INC_AMOUNT, row.recipeId, xPlus, btnY, btnSize, btnSize))
+
+                    drawHudMiniButton(gui, mc, xUnpin, btnY, btnSize, "×", mouseX, mouseY, 0xFF994444.toInt())
+                    containerHudHitboxes.add(HudHitbox(HudActionType.UNPIN, row.recipeId, xUnpin, btnY, btnSize, btnSize))
+
+                    val statusW = font.width(row.status)
+                    val statusX = xMinus - 4 - statusW
+                    gui.text(font, row.status, statusX, curY + 2, 0xFFFFFFFF.toInt(), true)
+
+                    val titleMaxW = max(24, statusX - (x + 15) - 3)
+                    val trimmedTitle = trimHudText(mc, "§6${row.title}", titleMaxW)
+                    gui.text(font, trimmedTitle, x + 15, curY + 2, 0xFFFFFFFF.toInt(), true)
+                    containerHudHitboxes.add(HudHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, max(18, xMinus - x - 4), rowH))
+                    curY += rowH
+                }
+                is HudRenderRow.Node -> {
+                    val indentPx = 6 + min(row.node.depth, 3) * 8
+                    val maxTw = max(24, boxW - indentPx - 6)
+                    val txt = trimHudText(mc, row.label, maxTw)
+                    val hovered = row.node.hasChildren && mouseX in x until (x + boxW) && mouseY in curY until (curY + rowH)
+                    if (hovered) {
+                        gui.fill(x + 3, curY, x + boxW - 3, curY + rowH - 1, 0x443B4A66.toInt())
+                    }
+                    gui.text(font, txt, x + indentPx, curY + 2, 0xFFFFFFFF.toInt(), true)
+                    if (row.node.hasChildren) {
+                        containerHudHitboxes.add(
+                            HudHitbox(
+                                type = HudActionType.TOGGLE_NODE_FOLD,
+                                targetKey = "${row.recipeId}:${row.node.nodePath}",
+                                x = x + 3,
+                                y = curY,
+                                w = boxW - 6,
+                                h = rowH
+                            )
+                        )
+                    }
+                    curY += rowH
+                }
+            }
+        }
+    }
+
+    private fun drawHudMiniButton(
+        gui: GuiGraphicsExtractor,
+        mc: Minecraft,
+        bx: Int,
+        by: Int,
+        size: Int,
+        label: String,
+        mouseX: Int,
+        mouseY: Int,
+        borderColor: Int
+    ) {
+        val hover = mouseX in bx until (bx + size) && mouseY in by until (by + size)
+        gui.fill(bx, by, bx + size, by + size, if (hover) 0xFF2B364A.toInt() else 0xFF171D28.toInt())
+        gui.outline(bx, by, size, size, if (hover) 0xFF66EE99.toInt() else borderColor)
+        gui.centeredText(mc.font, label, bx + size / 2, by + 1, 0xFFFFFFFF.toInt())
+    }
+
+    private fun trimHudText(mc: Minecraft, text: String, maxW: Int): String {
+        val font = mc.font
+        if (maxW <= 8) return ""
+        if (font.width(text) <= maxW) return text
+        val ell = "..."
+        return font.plainSubstrByWidth(text, max(4, maxW - font.width(ell))) + ell
+    }
+
+    fun handleContainerHudClick(mouseX: Double, mouseY: Double): Boolean {
+        val mx = mouseX.roundToInt()
+        val my = mouseY.roundToInt()
+        for (box in containerHudHitboxes) {
+            if (mx in box.x until (box.x + box.w) && my in box.y until (box.y + box.h)) {
+                when (box.type) {
+                    HudActionType.TOGGLE_PIN_FOLD -> {
+                        if (box.targetKey in hudCollapsedPins) hudCollapsedPins.remove(box.targetKey)
+                        else hudCollapsedPins.add(box.targetKey)
+                    }
+                    HudActionType.TOGGLE_NODE_FOLD -> {
+                        if (box.targetKey in hudExpandedNodes) hudExpandedNodes.remove(box.targetKey)
+                        else hudExpandedNodes.add(box.targetKey)
+                    }
+                    HudActionType.DEC_AMOUNT -> {
+                        val cur = pinnedAmountFor(box.targetKey) ?: 1
+                        if (cur > 1) updatePinnedAmount(box.targetKey, cur - 1)
+                    }
+                    HudActionType.INC_AMOUNT -> {
+                        val cur = pinnedAmountFor(box.targetKey) ?: 1
+                        if (cur < 999) updatePinnedAmount(box.targetKey, cur + 1)
+                    }
+                    HudActionType.UNPIN -> unpin(box.targetKey)
+                }
+                return true
+            }
+        }
+        return false
     }
 
     private fun renderHud(gui: GuiGraphicsExtractor, @Suppress("UNUSED_PARAMETER") delta: DeltaTracker) {
-        if (!SkyKitConfig.data.trackerEnabled || !SkyKitConfig.data.showRecipeHud) return
-        if (SkyKitConfig.data.recipeHudInInventoryOnly) return
-        val pin = pinnedRecipes.firstOrNull() ?: return
         val mc = Minecraft.getInstance()
-        if (mc.gui.screen() != null || !collector.isOnSkyblock(mc)) return
-        val recipe = recipeFor(pin.skyblockId) ?: return
+        if (mc.gui.screen() != null) return
+        if (!shouldDisplayHud(mc, containerMode = false)) return
+        val plans = refreshCachedPlansIfNeeded(mc)
+        if (plans.isEmpty()) return
 
-        val plan = refreshCachedPlanIfNeeded(mc, pin, recipe) ?: return
-        val lines = formatHudLines(recipe, pin.amount, plan)
+        val lines = formatCompactHudLines(plans)
         val (boxW, boxH) = measureHudBox(mc, lines)
         val (x, y) = resolveHudPosition(mc, boxW, boxH)
         drawHudBox(gui, mc, lines, x, y, boxW, boxH)

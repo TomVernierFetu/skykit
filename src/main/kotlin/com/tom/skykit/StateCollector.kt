@@ -111,6 +111,41 @@ class StateCollector(
     var cachedZone: String = ""
         private set
 
+    @Volatile
+    var cachedIsDungeon: Boolean = false
+        private set
+
+    companion object {
+        fun isDungeonContext(areaLine: String, sbLines: List<String>): Boolean {
+            if (areaLine.startsWith("Dungeon:", ignoreCase = true)) return true
+            return sbLines.any { line ->
+                val lower = line.lowercase()
+                lower.contains("catacombs") || lower.contains("dungeon cleared") || lower.startsWith("cleared:")
+            }
+        }
+    }
+
+    fun isInDungeon(mc: Minecraft): Boolean {
+        if (!isOnSkyblock(mc)) return false
+        if (cachedIsDungeon) return true
+        val level = mc.level ?: return false
+        val scoreboardObj = level.scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR)
+        val sbHit = if (scoreboardObj != null) {
+            level.scoreboard.listPlayerScores(scoreboardObj).any { entry ->
+                if (entry.isHidden) return@any false
+                val team = level.scoreboard.getPlayersTeam(entry.owner)
+                val lower = TextUtils.clean(PlayerTeam.formatNameForTeam(team, entry.ownerName()).string).lowercase()
+                lower.contains("catacombs") || lower.startsWith("cleared:")
+            }
+        } else false
+        if (sbHit) return true
+        val conn = mc.connection ?: return false
+        return conn.listedOnlinePlayers.any { info ->
+            val raw = info.tabListDisplayName?.string ?: return@any false
+            TextUtils.clean(raw).startsWith("Dungeon:", ignoreCase = true)
+        }
+    }
+
     fun isOnSkyblock(mc: Minecraft): Boolean {
         val level = mc.level ?: return false
         return level.scoreboard.getDisplayObjective(DisplaySlot.SIDEBAR)?.name == "SBScoreboard"
@@ -150,6 +185,9 @@ class StateCollector(
     }
 
     fun onWorldJoin() {
+        cachedArea = ""
+        cachedZone = ""
+        cachedIsDungeon = false
         tickCounter = (SkyKitConfig.data.pollIntervalSeconds * 20 - 5).coerceAtLeast(0)
     }
 
@@ -190,6 +228,7 @@ class StateCollector(
         if (!inSkyblock) {
             cachedArea = ""
             cachedZone = ""
+            cachedIsDungeon = false
             val minimal = TrackerSnapshot(
                 updatedAtMs = System.currentTimeMillis(),
                 playerName = player.gameProfile.name,
@@ -225,6 +264,7 @@ class StateCollector(
         val zone = extractZone(sbLines)
         cachedArea = area
         cachedZone = zone
+        cachedIsDungeon = isDungeonContext(areaLine, sbLines)
 
         val purse = extractScoreboardValue(sbLines, "Purse:")
             ?: extractScoreboardValue(sbLines, "Piggy:") ?: ""

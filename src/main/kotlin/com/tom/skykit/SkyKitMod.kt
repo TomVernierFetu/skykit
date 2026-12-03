@@ -21,8 +21,11 @@ import net.fabricmc.fabric.api.event.player.AttackBlockCallback
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.components.AbstractWidget
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
+import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
+import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionResult
 import kotlin.math.roundToInt
 
@@ -31,7 +34,13 @@ object SkyKitMod : ClientModInitializer {
 
     private var pendingScreen = PendingScreen.NONE
     private var pendingRecipeQuery = ""
+    private val skykitKeyCategory by lazy {
+        KeyMapping.Category.register(Identifier.fromNamespaceAndPath("skykit", "general"))
+    }
     private lateinit var openPhoneKey: KeyMapping
+
+    fun isOpenPhoneKey(event: KeyEvent): Boolean =
+        ::openPhoneKey.isInitialized && openPhoneKey.matches(event)
 
     override fun onInitializeClient() {
         val cfgRoot = FabricLoader.getInstance().configDir
@@ -58,12 +67,13 @@ object SkyKitMod : ClientModInitializer {
                 "key.skykit.open_phone",
                 InputConstants.Type.KEYSYM,
                 InputConstants.UNKNOWN.value,
-                KeyMapping.Category.MISC
+                skykitKeyCategory
             )
         )
 
         ClientLifecycleEvents.CLIENT_STARTED.register {
             AutoUpdater.checkAsync()
+            SkyBlockInfoService.refreshMayorIfNeeded(force = true)
             recipes.loadRecipesAsync()
         }
 
@@ -142,14 +152,18 @@ object SkyKitMod : ClientModInitializer {
                 islandChests.onContainerScreenOpen(mc, screen)
                 storages.onContainerScreenOpen(mc, screen)
 
-                // Affiche et permet de glisser-deposer le HUD de recette epinglee dans l'inventaire/coffres
+                // Affiche et permet de glisser-deposer / plier-deplier le HUD multi-pins dans l'inventaire
                 var draggingHud = false
                 var dragOffX = 0
                 var dragOffY = 0
-                ScreenEvents.afterExtract(screen).register { _, gui, _, _, _ ->
-                    recipes.renderContainerHud(gui, mc)
+                ScreenEvents.afterExtract(screen).register { _, gui, mouseX, mouseY, _ ->
+                    recipes.renderContainerHud(gui, mc, mouseX, mouseY)
                 }
                 ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
+                    if (recipes.handleContainerHudClick(event.x(), event.y())) {
+                        AbstractWidget.playButtonClickSound(mc.soundManager)
+                        return@register false
+                    }
                     val b = recipes.lastContainerHudBounds ?: return@register true
                     val mx = event.x().roundToInt()
                     val my = event.y().roundToInt()
@@ -183,6 +197,7 @@ object SkyKitMod : ClientModInitializer {
         ClientPlayConnectionEvents.JOIN.register { _, _, mc ->
             collector.onWorldJoin()
             CrystalHollowsChestHelper.onWorldJoin()
+            SkyBlockInfoService.refreshMayorIfNeeded()
             AutoUpdater.consumePendingNotification()?.let { ver ->
                 mc.gui.hud.chat.addClientSystemMessage(
                     Component.literal("§b[SkyKit]§f Update $ver downloaded! Active on next launch.")
@@ -335,7 +350,7 @@ object SkyKitMod : ClientModInitializer {
                         val v = FloatArgumentType.getFloat(ctx, "value")
                         SkyKitConfig.data.animSize = v
                         SkyKitConfig.save()
-                        ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Viewmodel size = $v"))
+                        ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Animation size = $v"))
                         1
                     }
                 ))

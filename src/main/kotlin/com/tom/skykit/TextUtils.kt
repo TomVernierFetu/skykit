@@ -115,9 +115,75 @@ object TextUtils {
         return skyblockId to name
     }
 
+    private val legacyDamageSuffixRegex = Regex("""^(LOG|LOG_2|INK_SACK|RAW_FISH|COAL|SAPLING|WOOL|WOOD|WOOD_STEP|STEP|STAINED_GLASS|STAINED_GLASS_PANE|STAINED_CLAY|MONSTER_EGG|DOUBLE_PLANT|YELLOW_FLOWER|RED_ROSE|STONE|SAND|DIRT|PRISMARINE|SPONGE|CARPET|BANNER)[:\-](\d+)$""")
+
+    private val legacyDisplayNames = mapOf(
+        "LOG" to "Oak Log",
+        "LOG-1" to "Spruce Log",
+        "LOG-2" to "Birch Log",
+        "LOG-3" to "Jungle Log",
+        "LOG_2" to "Acacia Log",
+        "LOG_2-1" to "Dark Oak Log",
+        "WOOD" to "Oak Planks",
+        "WOOD-1" to "Spruce Planks",
+        "WOOD-2" to "Birch Planks",
+        "WOOD-3" to "Jungle Planks",
+        "WOOD-4" to "Acacia Planks",
+        "WOOD-5" to "Dark Oak Planks",
+        "WOOD_STEP" to "Oak Slab",
+        "WOOD_STEP-1" to "Spruce Slab",
+        "WOOD_STEP-2" to "Birch Slab",
+        "WOOD_STEP-3" to "Jungle Slab",
+        "WOOD_STEP-4" to "Acacia Slab",
+        "WOOD_STEP-5" to "Dark Oak Slab",
+        "SAPLING" to "Oak Sapling",
+        "SAPLING-1" to "Spruce Sapling",
+        "SAPLING-2" to "Birch Sapling",
+        "SAPLING-3" to "Jungle Sapling",
+        "SAPLING-4" to "Acacia Sapling",
+        "SAPLING-5" to "Dark Oak Sapling",
+        "INK_SACK" to "Ink Sac",
+        "INK_SACK-1" to "Red Dye",
+        "INK_SACK-2" to "Green Dye",
+        "INK_SACK-3" to "Cocoa Beans",
+        "INK_SACK-4" to "Lapis Lazuli",
+        "INK_SACK-5" to "Purple Dye",
+        "INK_SACK-6" to "Cyan Dye",
+        "INK_SACK-7" to "Light Gray Dye",
+        "INK_SACK-8" to "Gray Dye",
+        "INK_SACK-9" to "Pink Dye",
+        "INK_SACK-10" to "Lime Dye",
+        "INK_SACK-11" to "Yellow Dye",
+        "INK_SACK-12" to "Light Blue Dye",
+        "INK_SACK-13" to "Magenta Dye",
+        "INK_SACK-14" to "Orange Dye",
+        "INK_SACK-15" to "Bone Meal",
+        "RAW_FISH" to "Raw Cod",
+        "RAW_FISH-1" to "Raw Salmon",
+        "RAW_FISH-2" to "Tropical Fish",
+        "RAW_FISH-3" to "Pufferfish",
+        "COAL-1" to "Charcoal"
+    )
+
+    // Unifie les IDs legacy NEU/Hypixel (ex: LOG_2:0 -> LOG_2, LOG:1 / LOG-1 -> LOG-1)
+    fun canonicalSkyblockId(rawId: String): String {
+        val upper = rawId.trim().uppercase()
+        if (upper.isEmpty()) return ""
+        val match = legacyDamageSuffixRegex.find(upper) ?: return upper
+        val base = match.groupValues[1]
+        val dmg = match.groupValues[2].toIntOrNull() ?: 0
+        return if (dmg == 0) base else "$base-$dmg"
+    }
+
+    fun legacyDisplayName(skyblockId: String): String? =
+        legacyDisplayNames[canonicalSkyblockId(skyblockId)]
+
     fun prettifySkyblockId(id: String): String {
         if (id.isBlank()) return "Item"
-        return id.split('_')
+        val canon = canonicalSkyblockId(id)
+        legacyDisplayNames[canon]?.let { return it }
+        IconCache.neuDisplayNameFor(canon)?.let { return it }
+        return canon.split('_')
             .filter { it.isNotEmpty() }
             .joinToString(" ") { part ->
                 part.lowercase().replaceFirstChar { it.uppercase() }
@@ -174,10 +240,39 @@ object TextUtils {
             "minecraft:coal" -> if (damage == 1) "minecraft:charcoal" else "minecraft:coal"
             "minecraft:stained_glass" -> "minecraft:glass"
             "minecraft:stained_glass_pane" -> "minecraft:glass_pane"
-            "minecraft:log", "minecraft:log2" -> "minecraft:oak_log"
-            "minecraft:planks" -> "minecraft:oak_planks"
+            "minecraft:log" -> when (damage) {
+                1 -> "minecraft:spruce_log"
+                2 -> "minecraft:birch_log"
+                3 -> "minecraft:jungle_log"
+                else -> "minecraft:oak_log"
+            }
+            "minecraft:log2" -> when (damage) {
+                1 -> "minecraft:dark_oak_log"
+                else -> "minecraft:acacia_log"
+            }
+            "minecraft:planks" -> when (damage) {
+                1 -> "minecraft:spruce_planks"
+                2 -> "minecraft:birch_planks"
+                3 -> "minecraft:jungle_planks"
+                4 -> "minecraft:acacia_planks"
+                5 -> "minecraft:dark_oak_planks"
+                else -> "minecraft:oak_planks"
+            }
             "minecraft:wool" -> "minecraft:white_wool"
-            "minecraft:sapling" -> "minecraft:oak_sapling"
+            "minecraft:sapling" -> when (damage) {
+                1 -> "minecraft:spruce_sapling"
+                2 -> "minecraft:birch_sapling"
+                3 -> "minecraft:jungle_sapling"
+                4 -> "minecraft:acacia_sapling"
+                5 -> "minecraft:dark_oak_sapling"
+                else -> "minecraft:oak_sapling"
+            }
+            "minecraft:fish", "minecraft:raw_fish" -> when (damage) {
+                1 -> "minecraft:salmon"
+                2 -> "minecraft:tropical_fish"
+                3 -> "minecraft:pufferfish"
+                else -> "minecraft:cod"
+            }
             "minecraft:banner" -> "minecraft:white_banner"
             "minecraft:reeds" -> "minecraft:sugar_cane"
             "minecraft:golden_rail" -> "minecraft:powered_rail"
@@ -298,6 +393,7 @@ object TextUtils {
         private val rawJson = ConcurrentHashMap<String, JsonElement>()
         private val neuTemplates = ConcurrentHashMap<String, NeuVisualTemplate>()
         private val neuBuiltStacks = ConcurrentHashMap<String, ItemStack>()
+        private val neuNames = ConcurrentHashMap<String, String>()
 
         fun load(writer: AsyncStateWriter) {
             val loaded = writer.loadIconsJson()
@@ -309,14 +405,23 @@ object TextUtils {
             }
         }
 
-        fun registerNeuTemplates(templates: Map<String, NeuVisualTemplate>) {
+        fun registerNeuTemplates(templates: Map<String, NeuVisualTemplate>, names: Map<String, String> = emptyMap()) {
             neuTemplates.clear()
             neuTemplates.putAll(templates)
+            neuNames.clear()
+            neuNames.putAll(names)
             neuBuiltStacks.clear()
         }
 
-        fun visualTemplateFor(skyblockId: String): NeuVisualTemplate? =
-            neuTemplates[skyblockId.uppercase()]
+        fun neuDisplayNameFor(skyblockId: String): String? {
+            val canon = canonicalSkyblockId(skyblockId)
+            return neuNames[canon] ?: neuNames[skyblockId.uppercase()]
+        }
+
+        fun visualTemplateFor(skyblockId: String): NeuVisualTemplate? {
+            val canon = canonicalSkyblockId(skyblockId)
+            return neuTemplates[canon] ?: neuTemplates[skyblockId.uppercase()]
+        }
 
         fun record(groupKey: String, stack: ItemStack, writer: AsyncStateWriter) {
             if (groupKey.isEmpty() || stack.isEmpty) return
@@ -352,15 +457,18 @@ object TextUtils {
 
         fun resolve(groupKey: String, skyblockId: String, name: String, mcItemId: String): ItemStack {
             val sbUpper = skyblockId.uppercase()
+            val sbCanon = canonicalSkyblockId(sbUpper)
             val live = liveStacks[groupKey]
-                ?: if (sbUpper.isNotEmpty() && sbUpper !in variantSplitIds && sbUpper != "ENCHANTED_BOOK") liveStacks[sbUpper] else null
+                ?: if (sbUpper.isNotEmpty() && sbUpper !in variantSplitIds && sbUpper != "ENCHANTED_BOOK") {
+                    liveStacks[sbUpper] ?: liveStacks[sbCanon]
+                } else null
 
             val tplKey = when {
-                sbUpper.isNotEmpty() -> sbUpper
-                groupKey.isNotEmpty() -> groupKey.substringBefore('|').uppercase()
+                sbCanon.isNotEmpty() -> sbCanon
+                groupKey.isNotEmpty() -> canonicalSkyblockId(groupKey.substringBefore('|'))
                 else -> ""
             }
-            val tpl = if (tplKey.isNotEmpty()) neuTemplates[tplKey] else null
+            val tpl = if (tplKey.isNotEmpty()) (neuTemplates[tplKey] ?: neuTemplates[sbUpper]) else null
 
             if (live != null && !live.isEmpty && (tpl == null || hasRichVisuals(live))) {
                 return live
