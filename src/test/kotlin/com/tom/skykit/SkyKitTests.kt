@@ -406,6 +406,23 @@ class SkyKitTests {
             if (it == "19M" || it == "19.0M") "19.0M" else it
         })
         assertEquals("12.4k", SkyBlockPriceService.formatCoins(12_400.0))
+
+        // Verify /storage overview scan state persists across save + reload
+        val persistedSnap = PlayerStoragesSnapshot(
+            schemaVersion = 1,
+            updatedAtMs = 1234L,
+            playerName = "Tom",
+            storages = emptyMap(),
+            storageOverviewScanned = true,
+            expectedEcPages = listOf(1, 2, 3, 4),
+            expectedBackpacks = listOf(1, 2, 3, 4, 5, 6)
+        )
+        writer.submitStorages(persistedSnap, force = true)
         writer.shutdown()
+        val reloaded = AsyncStateWriter(ioDir).loadStorages()
+        assertNotNull(reloaded)
+        assertTrue(reloaded.storageOverviewScanned)
+        assertEquals(listOf(1, 2, 3, 4), reloaded.expectedEcPages)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), reloaded.expectedBackpacks)
     }
 }

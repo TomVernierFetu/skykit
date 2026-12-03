@@ -228,12 +228,21 @@ class AsyncStateWriter(private val baseDir: Path) {
             schemaVersion = 1,
             updatedAtMs = snap.updatedAtMs,
             playerName = snap.playerName ?: "",
-            storages = cleanMap
+            storages = cleanMap,
+            storageOverviewScanned = snap.storageOverviewScanned,
+            expectedEcPages = (snap.expectedEcPages ?: emptyList()).distinct().sorted(),
+            expectedBackpacks = (snap.expectedBackpacks ?: emptyList()).distinct().sorted()
         )
     }
 
     fun submitStorages(snapshot: PlayerStoragesSnapshot, force: Boolean = false) {
-        val hash = Objects.hash(snapshot.storages.size, snapshot.storages)
+        val hash = Objects.hash(
+            snapshot.storages.size,
+            snapshot.storages,
+            snapshot.storageOverviewScanned,
+            snapshot.expectedEcPages,
+            snapshot.expectedBackpacks
+        )
         if (!force && hash == lastStoragesHash) return
         lastStoragesHash = hash
 

@@ -76,8 +76,8 @@ class WikiScreen(
     private val sidebarHitboxes = ArrayList<SidebarHitbox>()
     private val linkHitboxes = ArrayList<LinkChipHitbox>()
 
-    private val panelW get() = min(width - 24, 600).coerceAtLeast(min(width - 14, 380))
-    private val panelH get() = min(height - 48, 360)
+    private val panelW get() = (width * 0.86f).roundToInt().coerceIn(min(width - 14, 340), min(width - 16, 760))
+    private val panelH get() = (height * 0.80f).roundToInt().coerceIn(min(height - 34, 180), min(height - 44, 460))
     private val panelX get() = (width - panelW) / 2
     private val panelY get() = max(8, (height - panelH) / 2 - 10)
     private val headerH = 44

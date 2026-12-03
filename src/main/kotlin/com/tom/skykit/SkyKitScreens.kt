@@ -163,6 +163,16 @@ object SkyKitScreens {
                                 createHudEditScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
                             }
                         )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Action(
+                            title = "Refresh NEU Recipes",
+                            description = "Reload and check NEU SkyBlock recipe database updates.",
+                            buttonLabel = { "Refresh" },
+                            onPress = {
+                                recipesRef?.loadRecipesAsync(forceReload = true)
+                            }
+                        )
                     )
                 )
             ),

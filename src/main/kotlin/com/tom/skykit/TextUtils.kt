@@ -47,7 +47,8 @@ object TextUtils {
 
     private val guiButtonNames = setOf(
         "close", "go back", "back", "next page", "previous page", "empty",
-        "search", "sort", "locked", "coming soon", "save loadout"
+        "search", "sort", "locked", "coming soon", "save loadout",
+        "claim all", "forge recipes", "empty slot", "refine item"
     )
 
     fun clean(text: String?): String =
@@ -96,7 +97,7 @@ object TextUtils {
         if (slot < 9 && (lower in guiButtonNames || lower.contains("page") || lower.startsWith("«") || lower.endsWith("»") || lower.endsWith("→") || lower.startsWith("←"))) {
             return true
         }
-        if (lower in guiButtonNames || lower.startsWith("locked ") || lower.startsWith("empty ") || lower.startsWith("backpack slot #") || lower.startsWith("ender chest page ")) {
+        if (lower in guiButtonNames || lower.startsWith("locked ") || lower.startsWith("empty ") || lower.startsWith("slot #") || lower.startsWith("backpack slot #") || lower.startsWith("ender chest page ")) {
             return true
         }
         return false

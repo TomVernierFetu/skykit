@@ -131,7 +131,6 @@ class RecipesScreen(
     private var clearBtn: Button? = null
     private var kindBtn: Button? = null
     private var pinnedFilterBtn: Button? = null
-    private var hudBtn: Button? = null
     private var downloadBtn: Button? = null
 
     private val recipeHitboxes = ArrayList<RecipeRowHitbox>()
@@ -144,8 +143,8 @@ class RecipesScreen(
     private var expandCollapseBtnBounds: IntArray? = null
     private var hideReadyBtnBounds: IntArray? = null
 
-    private val panelW get() = min(width - 24, 590).coerceAtLeast(min(width - 14, 370))
-    private val panelH get() = min(height - 48, 355)
+    private val panelW get() = (width * 0.86f).roundToInt().coerceIn(min(width - 14, 340), min(width - 16, 760))
+    private val panelH get() = (height * 0.80f).roundToInt().coerceIn(min(height - 34, 180), min(height - 44, 460))
     private val panelX get() = (width - panelW) / 2
     private val panelY get() = max(8, (height - panelH) / 2 - 10)
     private val headerH = 44
@@ -237,46 +236,11 @@ class RecipesScreen(
         }.bounds(bodyX + 14, bodyY + bodyH / 2 + 10, max(120, leftW - 28), 18).build()
         addRenderableWidget(downloadBtn!!)
 
-        val bx = width / 2 - 168
-        val by = panelY + panelH + 6
-        addRenderableWidget(
-            Button.builder(Component.literal("↻ Refresh")) {
-                recipes.loadRecipesAsync(forceReload = true)
-            }.bounds(bx, by, 76, 20).build()
-        )
-        addRenderableWidget(
-            Button.builder(Component.literal("Move HUD")) {
-                persistState()
-                minecraft.gui.setScreen(SkyKitScreens.createHudEditScreen(this))
-            }.bounds(bx + 80, by, 78, 20).build()
-        )
-
-        hudBtn = Button.builder(Component.literal(hudBtnText())) {
-            val d = SkyKitConfig.data
-            if (!d.showRecipeHud) {
-                d.showRecipeHud = true
-                d.recipeHudInInventoryOnly = true
-            } else if (d.recipeHudInInventoryOnly) {
-                d.recipeHudInInventoryOnly = false
-            } else {
-                d.showRecipeHud = false
-            }
-            SkyKitConfig.save()
-            hudBtn?.message = Component.literal(hudBtnText())
-        }.bounds(bx + 162, by, 84, 20).build()
-        addRenderableWidget(hudBtn!!)
-
         addRenderableWidget(
             Button.builder(CommonComponents.GUI_DONE) { onClose() }
-                .bounds(bx + 250, by, 86, 20)
+                .bounds(width / 2 - 58, panelY + panelH + 6, 116, 20)
                 .build()
         )
-    }
-
-    private fun hudBtnText(): String = when {
-        !SkyKitConfig.data.showRecipeHud -> "HUD: §cOFF"
-        SkyKitConfig.data.recipeHudInInventoryOnly -> "HUD: §aInv"
-        else -> "HUD: §bAll"
     }
 
     private fun formatNum(n: Long): String = numFormat.format(n)

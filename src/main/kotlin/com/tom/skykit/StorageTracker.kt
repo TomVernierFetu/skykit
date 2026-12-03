@@ -130,7 +130,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
     fun loadExisting() {
         writer.loadStorages()?.let { loaded ->
             capturedStorages.clear()
-            capturedStorages.putAll(loaded.storages)
+            for ((k, c) in loaded.storages) {
+                val cleanedItems = c.items.filterNot { it.skyblockId.isEmpty() && isGuiJunkName(it.name) }
+                capturedStorages[k] = if (cleanedItems.size == c.items.size) c else c.copy(items = cleanedItems)
+            }
             storageOverviewScanned = loaded.storageOverviewScanned
             expectedEcPages.clear()
             expectedEcPages.addAll(loaded.expectedEcPages)
@@ -138,6 +141,12 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             expectedBackpacks.addAll(loaded.expectedBackpacks)
         }
         syncSkyblockApiIfNeeded(force = true)
+    }
+
+    private fun isGuiJunkName(name: String): Boolean {
+        val lower = name.trim().lowercase()
+        return lower == "claim all" || lower == "forge recipes" || lower == "empty slot" ||
+            lower.startsWith("slot #") || lower == "refine item"
     }
 
     fun onContainerScreenOpen(mc: Minecraft, screen: AbstractContainerScreen<*>) {

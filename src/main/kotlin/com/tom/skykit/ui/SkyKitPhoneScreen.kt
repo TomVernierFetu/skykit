@@ -19,6 +19,7 @@ import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // Ecran principal style Smartphone epure (Storage, Recipes, Settings + Infos SkyBlock live)
 class SkyKitPhoneScreen(
@@ -50,10 +51,10 @@ class SkyKitPhoneScreen(
     private var closeBounds: IntArray? = null
     private val hitboxes = ArrayList<AppHitbox>()
 
-    private val phoneW get() = min(width - 24, 224).coerceAtLeast(196)
-    private val phoneH get() = min(height - 16, 326).coerceAtLeast(258)
+    private val phoneW get() = (width * 0.34f).roundToInt().coerceIn(min(width - 18, 200), min(width - 20, 272))
+    private val phoneH get() = (height * 0.78f).roundToInt().coerceIn(min(height - 14, 220), min(height - 14, 352))
     private val phoneX get() = (width - phoneW) / 2
-    private val phoneY get() = max(8, (height - phoneH) / 2)
+    private val phoneY get() = max(6, (height - phoneH) / 2)
 
     private val apps: List<PhoneApp> by lazy {
         listOf(
@@ -192,9 +193,9 @@ class SkyKitPhoneScreen(
             curListY += infoH + 10
         }
 
-        val availH = max(44, ph - (curListY - py) - bottomAreaH)
-        val gap = 6
-        val tileH = ((availH - (visibleApps.size - 1) * gap) / visibleApps.size).coerceIn(32, 44)
+        val availH = max(34, ph - (curListY - py) - bottomAreaH)
+        val gap = 5
+        val tileH = ((availH - (visibleApps.size - 1) * gap) / visibleApps.size).coerceIn(26, 44)
 
         for ((idx, app) in visibleApps.withIndex()) {
             val ty = curListY + idx * (tileH + gap)

@@ -299,10 +299,10 @@ class ModConfigScreen(
     private val groupHitboxes = ArrayList<GroupHitbox>()
     private val categoryHitboxes = ArrayList<Pair<Int, Int>>()
 
-    private val panelW get() = min(width - 60, 500).coerceAtLeast(min(width - 20, 360))
-    private val panelH get() = min(height - 46, 330)
+    private val panelW get() = (width * 0.80f).roundToInt().coerceIn(min(width - 14, 340), min(width - 20, 680))
+    private val panelH get() = (height * 0.80f).roundToInt().coerceIn(min(height - 34, 180), min(height - 44, 440))
     private val panelX get() = (width - panelW) / 2
-    private val panelY get() = max(10, (height - panelH) / 2 - 8)
+    private val panelY get() = max(8, (height - panelH) / 2 - 8)
     private val headerH = 24
     private val pad = 6
     private val sidebarW = 128

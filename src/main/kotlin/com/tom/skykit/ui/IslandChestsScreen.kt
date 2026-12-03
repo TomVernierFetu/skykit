@@ -117,8 +117,8 @@ class IslandChestsScreen(
     private var wikiHitbox: WikiHitbox? = null
     private val slotHitboxes = ArrayList<SlotHitbox>()
 
-    private val panelW get() = min(width - 24, 580).coerceAtLeast(min(width - 14, 370))
-    private val panelH get() = min(height - 48, 355)
+    private val panelW get() = (width * 0.86f).roundToInt().coerceIn(min(width - 14, 340), min(width - 16, 760))
+    private val panelH get() = (height * 0.80f).roundToInt().coerceIn(min(height - 34, 180), min(height - 44, 460))
     private val panelX get() = (width - panelW) / 2
     private val panelY get() = max(8, (height - panelH) / 2 - 10)
     private val headerH = 44
@@ -268,7 +268,10 @@ class IslandChestsScreen(
         val filteredTypes = catalogCache.count { it.matchesFilter(sourceFilter) }
         val totalItemsFiltered = catalogCache.sumOf { it.countForFilter(sourceFilter) }
         val islandSum = tracker.summary()
-        val statsText = "${formatNum(islandSum.chestCount)} chests | ${formatNum(totalItemsFiltered)} items | ${formatNum(filteredTypes)} types"
+        val statsText = trimText(
+            "${formatNum(islandSum.chestCount)} chests | ${formatNum(totalItemsFiltered)} items | ${formatNum(filteredTypes)} types",
+            max(40, pw - pad * 2 - font.width(title) - 18)
+        )
         val statsW = font.width(statsText)
         graphics.text(font, statsText, px + pw - pad - 6 - statsW, py + 7, 0xFF66EE99.toInt())
 
@@ -291,8 +294,8 @@ class IslandChestsScreen(
 
         when (pendingTooltip) {
             is PendingTooltip.Custom -> {
-                graphics.nextStratum()
-                drawCustomTooltip(graphics, pendingTooltip, mouseX, mouseY)
+                val lines = listOf(Component.literal(pendingTooltip.title)) + pendingTooltip.lines.map { Component.literal(it) }
+                graphics.setComponentTooltipForNextFrame(font, lines, mouseX, mouseY)
             }
             is PendingTooltip.NativeItem -> {
                 val lines = buildNativeItemTooltip(pendingTooltip.stack, pendingTooltip.item, pendingTooltip.shownCount)
@@ -674,22 +677,6 @@ class IslandChestsScreen(
         }
         lines.add(Component.literal("§8Click slot to inspect / open"))
         return lines
-    }
-
-    private fun drawCustomTooltip(graphics: GuiGraphicsExtractor, tip: PendingTooltip.Custom, mouseX: Int, mouseY: Int) {
-        val allLines = listOf(tip.title) + tip.lines
-        val maxW = allLines.maxOfOrNull { font.width(it) } ?: 80
-        val boxW = min(width - 16, maxW + 14)
-        val boxH = allLines.size * 11 + 10
-        val tx = min(width - boxW - 6, mouseX + 10).coerceAtLeast(6)
-        val ty = min(height - boxH - 6, mouseY + 10).coerceAtLeast(6)
-
-        drawBevelBox(graphics, tx, ty, boxW, boxH, 0xF2101218.toInt(), 0xFF55C8E8.toInt())
-        var curY = ty + 6
-        for (line in allLines) {
-            graphics.text(font, trimText(line, boxW - 12), tx + 7, curY, 0xFFFFFFFF.toInt())
-            curY += 11
-        }
     }
 
     private fun filteredAndSortedUnified(items: List<UnifiedStorageItem>, query: String): List<UnifiedStorageItem> {
