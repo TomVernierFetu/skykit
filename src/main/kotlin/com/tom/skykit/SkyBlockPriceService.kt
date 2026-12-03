@@ -142,14 +142,14 @@ object SkyBlockPriceService {
             val canon = TextUtils.canonicalSkyblockId(key)
             val instBuy = qs.get("buyPrice")?.asDouble ?: 0.0
             val instSell = qs.get("sellPrice")?.asDouble ?: 0.0
-            val topBuyOrder = prod.getAsJsonArray("buy_summary")
-                ?.takeIf { it.size() > 0 }
-                ?.get(0)?.asJsonObject?.get("pricePerUnit")?.asDouble
-                ?: instSell
-            val topSellOffer = prod.getAsJsonArray("sell_summary")
+            val topSellOffer = prod.getAsJsonArray("buy_summary")
                 ?.takeIf { it.size() > 0 }
                 ?.get(0)?.asJsonObject?.get("pricePerUnit")?.asDouble
                 ?: instBuy
+            val topBuyOrder = prod.getAsJsonArray("sell_summary")
+                ?.takeIf { it.size() > 0 }
+                ?.get(0)?.asJsonObject?.get("pricePerUnit")?.asDouble
+                ?: instSell
             if (instBuy > 0.0) instBuyMap[canon] = instBuy
             if (instSell > 0.0) instSellMap[canon] = instSell
             if (topBuyOrder > 0.0) buyOrderMap[canon] = topBuyOrder

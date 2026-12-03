@@ -4,6 +4,7 @@ import com.tom.skykit.IslandChestEntry
 import com.tom.skykit.IslandChestTracker
 import com.tom.skykit.PriceSource
 import com.tom.skykit.SkyBlockPriceService
+import com.tom.skykit.StorageCategory
 import com.tom.skykit.StorageFilterGroup
 import com.tom.skykit.StorageScanAudit
 import com.tom.skykit.StorageTracker
@@ -18,6 +19,7 @@ import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.Items
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.max
@@ -474,29 +476,37 @@ class IslandChestsScreen(
 
         var listTop = dy + 31
         val stackUnit = icon.maxStackSize.coerceIn(1, 64)
-        SkyBlockPriceService.priceFor(selected.skyblockId)?.let { price ->
+        val price = SkyBlockPriceService.priceFor(selected.skyblockId)
+        if (price != null) {
             val shown = (if (sourceFilter == StorageFilterGroup.ALL) selected.totalCount else filteredCnt).coerceAtLeast(1)
             if (price.source == PriceSource.BAZAAR) {
                 val instBuy = SkyBlockPriceService.formatCoins(price.unitPrice)
                 val buyOrd = SkyBlockPriceService.formatCoins(price.effectiveBuyOrder)
                 val sellOff = SkyBlockPriceService.formatCoins(price.effectiveSellOffer)
                 val instSell = SkyBlockPriceService.formatCoins(price.sellPrice ?: price.effectiveBuyOrder)
-                val line1 = "§6InstBuy: §e$instBuy §7(Order $buyOrd) §8| §aSellOff: §e$sellOff §7(Inst $instSell)"
+                val line1 = "§6Buy: §eInst $instBuy §7| §eOrd $buyOrd"
+                val line2 = "§aSell: §eOff $sellOff §7| §eInst $instSell"
                 val totBuy = SkyBlockPriceService.formatCoins(price.unitPrice * shown)
                 val totSell = SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * shown)
-                val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
-                val line2 = "§6Total (x${formatNum(shown)}): §e$totBuy §7/ §a$totSell$stackBit"
+                val stackBit = if (stackUnit > 1) " §8• §7x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
+                val line3 = "§6Total (x${formatNum(shown)}): §e$totBuy §7/ §a$totSell$stackBit"
+                graphics.text(font, trimText(line1, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
+                graphics.text(font, trimText(line2, innerW), padX, dy + 38, 0xFFFFFFFF.toInt())
+                graphics.text(font, trimText(line3, innerW), padX, dy + 48, 0xFFFFFFFF.toInt())
+                listTop = dy + 60
+            } else {
+                val unitStr = SkyBlockPriceService.formatCoins(price.unitPrice)
+                val stackBit = if (stackUnit > 1) " §8| §7x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
+                val totStr = SkyBlockPriceService.formatCoins(price.unitPrice * shown)
+                val line1 = "§6${price.source.tag}: §e$unitStr$stackBit"
+                val line2 = "§6Total (x${formatNum(shown)}): §a$totStr coins"
                 graphics.text(font, trimText(line1, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
                 graphics.text(font, trimText(line2, innerW), padX, dy + 38, 0xFFFFFFFF.toInt())
                 listTop = dy + 50
-            } else {
-                val unitStr = SkyBlockPriceService.formatCoins(price.unitPrice)
-                val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
-                val totStr = SkyBlockPriceService.formatCoins(price.unitPrice * shown)
-                val priceLine = "§6${price.source.tag}: §e$unitStr$stackBit §8| §aTotal: §6$totStr"
-                graphics.text(font, trimText(priceLine, innerW), padX, dy + 28, 0xFFFFFFFF.toInt())
-                listTop = dy + 40
             }
+        } else if (selected.sampleLore.any { it.contains("soulbound", ignoreCase = true) }) {
+            graphics.text(font, "§8Soulbound (not tradeable)", padX, dy + 28, 0xFF8890A0.toInt())
+            listTop = dy + 40
         }
         lastSelectedItem = selected
         storageHighlightBtnBounds = null
@@ -645,7 +655,23 @@ class IslandChestsScreen(
                     textRight = btnX - 4
                 }
 
-                val textW = max(40, textRight - rx - 5)
+                val srcIcon = when (src.category) {
+                    StorageCategory.ISLAND -> ItemStack(Items.CHEST)
+                    StorageCategory.INVENTORY -> ItemStack(Items.PLAYER_HEAD)
+                    StorageCategory.ENDER_CHEST -> ItemStack(Items.ENDER_CHEST)
+                    StorageCategory.BACKPACK -> ItemStack(Items.SHULKER_BOX)
+                    StorageCategory.PERSONAL_VAULT -> ItemStack(Items.IRON_BLOCK)
+                    StorageCategory.SACKS -> ItemStack(Items.EMERALD)
+                    StorageCategory.BAGS -> ItemStack(Items.ANVIL)
+                }
+                graphics.pose().pushMatrix()
+                graphics.pose().translate((rx + 4).toFloat(), (curY + 7).toFloat())
+                graphics.pose().scale(0.75f, 0.75f)
+                graphics.item(srcIcon, 0, 0)
+                graphics.pose().popMatrix()
+
+                val textX = rx + 19
+                val textW = max(36, textRight - textX - 2)
                 val topLine = "${src.category.badgeColor}[${src.sourceLabel}]"
                 val subLine = if (src.chestKey != null) {
                     val chestObj = chestsMap[src.chestKey]
@@ -654,8 +680,8 @@ class IslandChestsScreen(
                 } else {
                     "§ex${formatNum(src.count)} §7(${src.detailText})"
                 }
-                graphics.text(font, trimText(topLine, textW), rx + 5, curY + 4, 0xFFFFFFFF.toInt())
-                graphics.text(font, trimText(subLine, textW), rx + 5, curY + 14, 0xFFA2ABC0.toInt())
+                graphics.text(font, trimText(topLine, textW), textX, curY + 4, 0xFFFFFFFF.toInt())
+                graphics.text(font, trimText(subLine, textW), textX, curY + 14, 0xFFA2ABC0.toInt())
             }
             curY += rowH + 3
         }
@@ -695,11 +721,15 @@ class IslandChestsScreen(
         item: UnifiedStorageItem,
         shownCount: Int
     ): List<Component> {
-        val lines = Screen.getTooltipFromItem(minecraft, stack).toMutableList()
-        if (lines.size <= 1 && item.sampleLore.isNotEmpty()) {
-            for (raw in item.sampleLore.take(18)) {
-                lines.add(Component.literal("§7$raw"))
+        val lines = if (item.sampleLore.isNotEmpty()) {
+            val out = ArrayList<Component>(item.sampleLore.size + 10)
+            out.add(Component.literal("§f${item.name}"))
+            for (raw in item.sampleLore.take(24)) {
+                out.add(Component.literal("§7$raw"))
             }
+            out
+        } else {
+            Screen.getTooltipFromItem(minecraft, stack).toMutableList()
         }
         lines.add(Component.literal("§8--------------------"))
         val totalLine = if (sourceFilter == StorageFilterGroup.ALL) {
@@ -708,7 +738,8 @@ class IslandChestsScreen(
             "§bSkyKit ${sourceFilter.label}: §e${formatNum(shownCount)} §7(Total: ${formatNum(item.totalCount)})"
         }
         lines.add(Component.literal(totalLine))
-        SkyBlockPriceService.priceFor(item.skyblockId)?.let { price ->
+        val price = SkyBlockPriceService.priceFor(item.skyblockId)
+        if (price != null) {
             val qty = (if (sourceFilter == StorageFilterGroup.ALL) item.totalCount else shownCount).coerceAtLeast(1)
             val stackUnit = stack.maxStackSize.coerceIn(1, 64)
             if (price.source == PriceSource.BAZAAR) {
@@ -716,18 +747,20 @@ class IslandChestsScreen(
                 val buyOrd = SkyBlockPriceService.formatCoins(price.effectiveBuyOrder)
                 val sellOff = SkyBlockPriceService.formatCoins(price.effectiveSellOffer)
                 val instSell = SkyBlockPriceService.formatCoins(price.sellPrice ?: price.effectiveBuyOrder)
-                lines.add(Component.literal("§6BZ Buy: §e$instBuy Instant §7/ §e$buyOrd Order"))
-                lines.add(Component.literal("§aBZ Sell: §e$sellOff Offer §7/ §e$instSell Instant"))
+                lines.add(Component.literal("§6BZ Buy: §e$instBuy Inst §7| §e$buyOrd Order"))
+                lines.add(Component.literal("§aBZ Sell: §e$sellOff Offer §7| §e$instSell Inst"))
                 if (stackUnit > 1) {
-                    lines.add(Component.literal("§7Stack (x$stackUnit): §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)} Buy §7/ §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * stackUnit)} Sell"))
+                    lines.add(Component.literal("§7Stack (x$stackUnit): §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)} Buy §7| §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * stackUnit)} Sell"))
                 }
-                lines.add(Component.literal("§6Total (x${formatNum(qty)}): §e${SkyBlockPriceService.formatCoins(price.unitPrice * qty)} Buy §7/ §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * qty)} Sell"))
+                lines.add(Component.literal("§6Total (x${formatNum(qty)}): §e${SkyBlockPriceService.formatCoins(price.unitPrice * qty)} Buy §7| §a${SkyBlockPriceService.formatCoins((price.sellPrice ?: price.effectiveBuyOrder) * qty)} Sell"))
             } else {
                 val unitStr = SkyBlockPriceService.formatCoins(price.unitPrice)
                 val stackBit = if (stackUnit > 1) " §8| §7Stack x$stackUnit: §e${SkyBlockPriceService.formatCoins(price.unitPrice * stackUnit)}" else ""
                 val totalVal = SkyBlockPriceService.formatCoins(price.unitPrice * qty)
                 lines.add(Component.literal("§6${price.source.tag}: §e$unitStr$stackBit §8| §aTotal: §6$totalVal coins"))
             }
+        } else if (item.sampleLore.any { it.contains("soulbound", ignoreCase = true) }) {
+            lines.add(Component.literal("§8Soulbound (not tradeable on BZ / AH)"))
         }
         item.sources.take(5).forEach { src ->
             lines.add(Component.literal("  ${src.category.badgeColor}[${src.sourceLabel}] §7x${formatNum(src.count)}"))

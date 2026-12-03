@@ -283,16 +283,19 @@ class SkyKitTests {
         // Completion percentage: 10 + 1 needed = 11 units total; 4 LOG_2 present -> 36%
         assertEquals(36, minionPlan.completionPercent)
 
-        // Multi-pin jusqu'a 10 max dont 3 max actifs dans le HUD + remplacement au choix
+        // Multi-pin jusqu'a 10 max (HUD: OFF par defaut), puis activation jusqu'a 3 max dans le HUD + remplacement
         assertTrue(tracker.togglePin("RECIPE_A", 2))
         assertTrue(tracker.togglePin("RECIPE_B", 3))
         assertTrue(tracker.togglePin("RECIPE_C", 1))
-        assertEquals(3, tracker.pinnedList().size)
-        assertEquals(3, tracker.hudPinnedList().size)
         assertTrue(tracker.togglePin("RECIPE_D", 1))
         assertEquals(4, tracker.pinnedList().size)
+        assertEquals(0, tracker.hudPinnedList().size)
+        assertFalse(tracker.isInHud("RECIPE_A"))
+
+        assertEquals(HudToggleResult.SHOWN, tracker.toggleHudVisibility("RECIPE_A"))
+        assertEquals(HudToggleResult.SHOWN, tracker.toggleHudVisibility("RECIPE_B"))
+        assertEquals(HudToggleResult.SHOWN, tracker.toggleHudVisibility("RECIPE_C"))
         assertEquals(3, tracker.hudPinnedList().size)
-        assertFalse(tracker.isInHud("RECIPE_D"))
         assertEquals(HudToggleResult.HUD_FULL, tracker.toggleHudVisibility("RECIPE_D"))
         assertTrue(tracker.replaceHudPin("RECIPE_A", "RECIPE_D"))
         assertTrue(tracker.isInHud("RECIPE_D"))
@@ -400,8 +403,8 @@ class SkyKitTests {
             storages.stripForgeStatusLore(listOf("Currently making: Refined Tungsten", "Time Remaining: Completed!", "Click to claim!"))
         )
 
-        // Price parsing & formatting tests (including 4 Bazaar order/instant prices)
-        val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2},"buy_summary":[{"pricePerUnit":1.4}],"sell_summary":[{"pricePerUnit":11.8}]},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
+        // Price parsing & formatting tests (Hypixel BZ: buy_summary = lowest Sell Offers, sell_summary = highest Buy Orders)
+        val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2},"buy_summary":[{"pricePerUnit":11.8}],"sell_summary":[{"pricePerUnit":1.4}]},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
         val bzParsed = SkyBlockPriceService.parseBazaarJson(bzSample)!!
         assertEquals(12.5, bzParsed.first["LOG_2-1"])
         assertEquals(1220.0, bzParsed.second["ENCHANTED_DIAMOND"])

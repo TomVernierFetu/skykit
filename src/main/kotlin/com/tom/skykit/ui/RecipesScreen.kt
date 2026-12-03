@@ -530,27 +530,29 @@ class RecipesScreen(
             }
         }
         val productPrice = SkyBlockPriceService.priceFor(selected.skyblockId)
-        val priceParts = ArrayList<String>()
+        val priceLines = ArrayList<String>()
         if (missingInstCost > 0.0) {
             val orderTxt = if (missingOrderCost > 0.0 && missingOrderCost != missingInstCost) {
-                " §7/ Ord §e${SkyBlockPriceService.formatCoins(missingOrderCost)}"
+                " §7| Ord §e${SkyBlockPriceService.formatCoins(missingOrderCost)}"
             } else ""
-            priceParts.add("§6Missing: §e${SkyBlockPriceService.formatCoins(missingInstCost)}$orderTxt")
+            priceLines.add("§6Missing: §eInst ${SkyBlockPriceService.formatCoins(missingInstCost)}$orderTxt")
         }
         if (productPrice != null) {
             val marketTotal = productPrice.unitPrice * targetAmount
             if (productPrice.source == PriceSource.BAZAAR) {
                 val ordTotal = productPrice.effectiveBuyOrder * targetAmount
-                priceParts.add("§7BZ Inst: §e${SkyBlockPriceService.formatCoins(marketTotal)} §7/ Ord: §e${SkyBlockPriceService.formatCoins(ordTotal)}")
+                val sellOffTotal = productPrice.effectiveSellOffer * targetAmount
+                priceLines.add("§7BZ Buy: §eInst ${SkyBlockPriceService.formatCoins(marketTotal)} §7/ Ord §e${SkyBlockPriceService.formatCoins(ordTotal)} §8| §aSell: §e${SkyBlockPriceService.formatCoins(sellOffTotal)}")
             } else {
-                priceParts.add("§7${productPrice.source.tag}: §e${SkyBlockPriceService.formatCoins(marketTotal)}")
+                priceLines.add("§7${productPrice.source.tag}: §e${SkyBlockPriceService.formatCoins(marketTotal)}")
             }
         }
         var barY = ry + 31
-        if (priceParts.isNotEmpty()) {
-            graphics.text(font, trimText(priceParts.joinToString(" §8| "), innerW), padX, ry + 28, 0xFFFFFFFF.toInt())
-            barY = ry + 40
+        for (pLine in priceLines) {
+            graphics.text(font, trimText(pLine, innerW), padX, barY - 3, 0xFFFFFFFF.toInt())
+            barY += 10
         }
+        if (priceLines.isNotEmpty()) barY += 2
         val minusX = padX
         val minusHovered = mouseX in minusX until (minusX + 16) && mouseY in barY until (barY + 15)
         drawBevelBox(graphics, minusX, barY, 16, 15, if (minusHovered) 0xFF2A3244.toInt() else 0xFF1E2432.toInt(), 0xFF455168.toInt())
@@ -698,30 +700,39 @@ class RecipesScreen(
     private fun renderHudReplacePopup(graphics: GuiGraphicsExtractor, targetId: String, mouseX: Int, mouseY: Int) {
         graphics.fill(0, 0, width, height, 0x99000000.toInt())
         val hudPins = recipes.hudPinnedList()
-        val targetName = recipes.recipeFor(targetId)?.displayName ?: targetId
-        val mw = min(width - 24, 280)
-        val mh = 68 + hudPins.size * 24
+        val targetRecipe = recipes.recipeFor(targetId)
+        val targetName = targetRecipe?.displayName ?: targetId
+        val targetIcon = TextUtils.IconCache.resolve(targetId, targetId, targetName, targetRecipe?.mcItemId ?: "")
+        val mw = min(width - 24, 290)
+        val mh = 76 + hudPins.size * 26
         val mx = (width - mw) / 2
         val my = (height - mh) / 2
         drawBevelBox(graphics, mx, my, mw, mh, 0xFF151922.toInt(), 0xFF00DCEB.toInt())
         graphics.centeredText(font, "HUD Limit (${RecipeTracker.MAX_HUD_RECIPES}/${RecipeTracker.MAX_HUD_RECIPES})", mx + mw / 2, my + 8, 0xFF55FFFF.toInt())
-        graphics.centeredText(font, trimText("Replace one HUD recipe with $targetName:", mw - 14), mx + mw / 2, my + 20, 0xFFD0D8E8.toInt())
+        val subtitle = trimText("Replace one HUD item with $targetName:", mw - 36)
+        val subTotalW = 18 + font.width(subtitle)
+        val subX = mx + (mw - subTotalW) / 2
+        graphics.item(targetIcon, subX, my + 18)
+        graphics.text(font, subtitle, subX + 20, my + 22, 0xFFD0D8E8.toInt())
 
-        var by = my + 36
+        var by = my + 42
         for (pin in hudPins) {
-            val name = recipes.recipeFor(pin.skyblockId)?.displayName ?: pin.skyblockId
+            val rec = recipes.recipeFor(pin.skyblockId)
+            val name = rec?.displayName ?: pin.skyblockId
+            val icon = TextUtils.IconCache.resolve(pin.skyblockId, pin.skyblockId, name, rec?.mcItemId ?: "")
             val bw = mw - 20
             val bx = mx + 10
-            val bh = 20
+            val bh = 22
             val hov = mouseX in bx until (bx + bw) && mouseY in by until (by + bh)
             drawBevelBox(
                 graphics, bx, by, bw, bh,
                 if (hov) 0xFF233246.toInt() else 0xFF1B212E.toInt(),
                 if (hov) 0xFF55FFFF.toInt() else 0xFF3E4A62.toInt()
             )
-            graphics.centeredText(font, trimText("Replace: $name", bw - 10), bx + bw / 2, by + 6, 0xFFFFFFFF.toInt())
+            graphics.item(icon, bx + 5, by + 3)
+            graphics.text(font, trimText("Replace: §e$name", bw - 30), bx + 25, by + 7, 0xFFFFFFFF.toInt())
             hudReplaceHitboxes.add(HudReplaceHitbox(pin.skyblockId, bx, by, bw, bh))
-            by += 24
+            by += 26
         }
 
         val cancelW = 86

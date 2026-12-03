@@ -524,10 +524,9 @@ class RecipeTracker(
             lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
             false
         } else {
-            val putInHud = hudPinnedList().size < MAX_HUD_RECIPES
-            pinnedRecipes.add(PinnedRecipeEntry(canon, amount.coerceIn(1, 999), inHud = putInHud))
-            lastPinNotice = if (!putInHud) "Pinned (HUD full 3/3 — toggle HUD to swap)" else null
-            if (!putInHud) lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
+            pinnedRecipes.add(PinnedRecipeEntry(canon, amount.coerceIn(1, 999), inHud = false))
+            lastPinNotice = "Pinned (HUD: OFF — click HUD to display)"
+            lastPinNoticeExpireMs = System.currentTimeMillis() + 3000L
             true
         }
         invalidateHudAndMonitors()
@@ -935,8 +934,10 @@ class RecipeTracker(
     private sealed class HudRenderRow {
         data class Header(
             val recipeId: String,
+            val mcItemId: String,
             val collapsed: Boolean,
             val title: String,
+            val rawName: String,
             val status: String
         ) : HudRenderRow()
 
@@ -971,8 +972,8 @@ class RecipeTracker(
             val qtyTag = if (plan.targetAmount > 1) " §bx${plan.targetAmount}" else ""
             val statusTag = if (plan.allReady) "§a100% READY" else "§e${plan.completionPercent}%"
             val title = "${plan.recipe.displayName}$qtyTag"
-            maxContentW = max(maxContentW, 12 + font.width(title) + 6 + font.width(statusTag) + controlsReserveW)
-            rows.add(HudRenderRow.Header(id, pinCollapsed, title, statusTag))
+            maxContentW = max(maxContentW, 26 + font.width(title) + 6 + font.width(statusTag) + controlsReserveW)
+            rows.add(HudRenderRow.Header(id, plan.recipe.mcItemId, pinCollapsed, title, plan.recipe.displayName, statusTag))
 
             if (!pinCollapsed) {
                 val visibleNodes = filterHudTreeNodes(plan.nodes, id, hudExpandedNodes)
@@ -985,9 +986,10 @@ class RecipeTracker(
                         CraftNodeStatus.MISSING -> "§c✗"
                     }
                     val arrow = if (node.hasChildren) (if (expanded) "§b▼ " else "§b▶ ") else ""
-                    val label = "$arrow$stGlyph §f${node.displayName} §7(§e${numFormat.format(node.totalStockCount)}§7/${numFormat.format(node.neededCount)})"
-                    maxContentW = max(maxContentW, indentPx + font.width(label) + 4)
-                    rows.add(HudRenderRow.Node(id, node, expanded, label))
+                    val label = "$stGlyph §f${node.displayName} §7(§e${numFormat.format(node.totalStockCount)}§7/${numFormat.format(node.neededCount)})"
+                    val arrowExtra = if (node.hasChildren) 10 else 0
+                    maxContentW = max(maxContentW, indentPx + arrowExtra + 12 + font.width(label) + 4)
+                    rows.add(HudRenderRow.Node(id, node, expanded, if (node.hasChildren) "$arrow$label" else label))
                 }
             }
         }
@@ -1073,31 +1075,53 @@ class RecipeTracker(
                     val statusX = xMinus - 4 - statusW
                     gui.text(font, row.status, statusX, curY + 2, 0xFFFFFFFF.toInt(), true)
 
-                    val titleMaxW = max(24, statusX - (x + 15) - 3)
+                    val headerIcon = TextUtils.IconCache.resolve(row.recipeId, row.recipeId, row.rawName, row.mcItemId)
+                    gui.pose().pushMatrix()
+                    gui.pose().translate((x + 14).toFloat(), (curY + 1).toFloat())
+                    gui.pose().scale(0.625f, 0.625f)
+                    gui.item(headerIcon, 0, 0)
+                    gui.pose().popMatrix()
+
+                    val titleX = x + 26
+                    val titleMaxW = max(24, statusX - titleX - 3)
                     val trimmedTitle = trimHudText(mc, "§6${row.title}", titleMaxW)
-                    gui.text(font, trimmedTitle, x + 15, curY + 2, 0xFFFFFFFF.toInt(), true)
+                    gui.text(font, trimmedTitle, titleX, curY + 2, 0xFFFFFFFF.toInt(), true)
                     // Zone de pliage limitee uniquement a la fleche pour laisser le reste deplacable
-                    addClippedHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, 13, rowH)
+                    addClippedHitbox(HudActionType.TOGGLE_PIN_FOLD, row.recipeId, x + 2, curY, 12, rowH)
                     curY += rowH
                 }
                 is HudRenderRow.Node -> {
                     val indentPx = 6 + min(row.node.depth, 3) * 8
-                    val maxTw = max(24, boxW - indentPx - 6 - scrollbarReserve)
-                    val txt = trimHudText(mc, row.label, maxTw)
-                    val arrowW = 14
+                    val arrowW = if (row.node.hasChildren) 10 else 0
                     val inBody = mouseY in bodyTop until bodyBottom
-                    val arrowHover = inBody && row.node.hasChildren && mouseX in (x + indentPx - 2) until (x + indentPx + arrowW) && mouseY in curY until (curY + rowH)
+                    val arrowHover = inBody && row.node.hasChildren && mouseX in (x + indentPx - 2) until (x + indentPx + 12) && mouseY in curY until (curY + rowH)
                     if (arrowHover) {
-                        gui.fill(x + indentPx - 2, curY, x + indentPx + arrowW, curY + rowH - 1, 0x553B4A66.toInt())
+                        gui.fill(x + indentPx - 2, curY, x + indentPx + 12, curY + rowH - 1, 0x553B4A66.toInt())
                     }
-                    gui.text(font, txt, x + indentPx, curY + 2, 0xFFFFFFFF.toInt(), true)
+                    if (row.node.hasChildren) {
+                        val arrowChar = if (row.expanded) "§b▼" else "§b▶"
+                        gui.text(font, arrowChar, x + indentPx, curY + 2, 0xFFFFFFFF.toInt(), false)
+                    }
+                    val iconX = x + indentPx + arrowW
+                    val nodeIcon = TextUtils.IconCache.resolve(row.node.skyblockId, row.node.skyblockId, row.node.displayName, row.node.mcItemId)
+                    gui.pose().pushMatrix()
+                    gui.pose().translate(iconX.toFloat(), (curY + 1).toFloat())
+                    gui.pose().scale(0.5625f, 0.5625f)
+                    gui.item(nodeIcon, 0, 0)
+                    gui.pose().popMatrix()
+
+                    val textX = iconX + 11
+                    val maxTw = max(24, x + boxW - 5 - scrollbarReserve - textX)
+                    val cleanLabel = if (row.node.hasChildren) row.label.removePrefix("§b▼ ").removePrefix("§b▶ ") else row.label
+                    val txt = trimHudText(mc, cleanLabel, maxTw)
+                    gui.text(font, txt, textX, curY + 2, 0xFFFFFFFF.toInt(), true)
                     if (row.node.hasChildren) {
                         addClippedHitbox(
                             type = HudActionType.TOGGLE_NODE_FOLD,
                             targetKey = "${row.recipeId}:${row.node.nodePath}",
                             hx = x + indentPx - 2,
                             hy = curY,
-                            hw = arrowW,
+                            hw = 14,
                             hh = rowH
                         )
                     }
