@@ -91,17 +91,6 @@ class SkyKitPhoneScreen(
                 }
             ),
             PhoneApp(
-                id = "wiki",
-                label = "Wiki",
-                subProvider = { "SkyBlock Encyclopedia" },
-                alertProvider = { null },
-                icon = ItemStack(Items.BOOK),
-                accent = 0xFF8BE9FD.toInt(),
-                onLaunch = {
-                    minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this))
-                }
-            ),
-            PhoneApp(
                 id = "settings",
                 label = "Settings",
                 subProvider = { "QoL • Animation • HUD • Updates" },

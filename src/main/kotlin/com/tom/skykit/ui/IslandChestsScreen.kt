@@ -4,7 +4,6 @@ import com.tom.skykit.IslandChestEntry
 import com.tom.skykit.IslandChestTracker
 import com.tom.skykit.PriceSource
 import com.tom.skykit.SkyBlockPriceService
-import com.tom.skykit.SkyKitScreens
 import com.tom.skykit.StorageFilterGroup
 import com.tom.skykit.StorageScanAudit
 import com.tom.skykit.StorageTracker
@@ -63,15 +62,6 @@ class IslandChestsScreen(
         val h: Int
     )
 
-    private data class WikiHitbox(
-        val skyblockId: String,
-        val itemName: String,
-        val x: Int,
-        val y: Int,
-        val w: Int,
-        val h: Int
-    )
-
     private data class SlotHitbox(
         val key: String,
         val x: Int,
@@ -114,7 +104,6 @@ class IslandChestsScreen(
 
     private val highlightHitboxes = ArrayList<HighlightHitbox>()
     private val openCmdHitboxes = ArrayList<OpenCmdHitbox>()
-    private var wikiHitbox: WikiHitbox? = null
     private val slotHitboxes = ArrayList<SlotHitbox>()
 
     private val panelW get() = (width * 0.86f).roundToInt().coerceIn(min(width - 14, 340), min(width - 16, 760))
@@ -279,7 +268,6 @@ class IslandChestsScreen(
 
         highlightHitboxes.clear()
         openCmdHitboxes.clear()
-        wikiHitbox = null
         slotHitboxes.clear()
 
         if (catalogCache.isEmpty()) {
@@ -469,21 +457,8 @@ class IslandChestsScreen(
         graphics.item(icon, padX, dy + 7)
         graphics.itemDecorations(font, icon, padX, dy + 7, "")
 
-        val wikiW = 34
-        val wikiH = 14
-        val wikiX = dx + dw - 7 - wikiW
-        val wikiY = dy + 7
-        val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in wikiY until (wikiY + wikiH)
-        drawBevelBox(
-            graphics, wikiX, wikiY, wikiW, wikiH,
-            if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
-            0xFF55C8E8.toInt()
-        )
-        graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, wikiY + 3, 0xFFCCF8FF.toInt())
-        wikiHitbox = WikiHitbox(selected.skyblockId, selected.name, wikiX, wikiY, wikiW, wikiH)
-
         val nameX = padX + 20
-        val nameMaxW = max(40, wikiX - nameX - 4)
+        val nameMaxW = max(40, dx + dw - nameX - 7)
         graphics.text(font, trimText("§f${selected.name}", nameMaxW), nameX, dy + 7, 0xFFFFFFFF.toInt())
 
         val filteredCnt = selected.countForFilter(sourceFilter)
@@ -723,17 +698,6 @@ class IslandChestsScreen(
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 minecraft.gui.setScreen(null)
                 minecraft.player?.connection?.sendCommand(cmdBox.command)
-                return true
-            }
-        }
-
-        wikiHitbox?.let { wb ->
-            if (mx in wb.x.toDouble()..(wb.x + wb.w).toDouble() &&
-                my in wb.y.toDouble()..(wb.y + wb.h).toDouble()
-            ) {
-                persistSessionState()
-                AbstractWidget.playButtonClickSound(minecraft.soundManager)
-                minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this, wb.skyblockId, wb.itemName))
                 return true
             }
         }

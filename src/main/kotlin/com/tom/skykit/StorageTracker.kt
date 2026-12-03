@@ -131,7 +131,10 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         writer.loadStorages()?.let { loaded ->
             capturedStorages.clear()
             for ((k, c) in loaded.storages) {
-                val cleanedItems = c.items.filterNot { it.skyblockId.isEmpty() && isGuiJunkName(it.name) }
+                val cleanedItems = c.items.filterNot { item ->
+                    (item.skyblockId.isEmpty() && isGuiJunkName(item.name)) ||
+                        (k == "the_forge" && isForgeItemInProgress(item.lore))
+                }
                 capturedStorages[k] = if (cleanedItems.size == c.items.size) c else c.copy(items = cleanedItems)
             }
             storageOverviewScanned = loaded.storageOverviewScanned
@@ -142,6 +145,12 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         }
         syncSkyblockApiIfNeeded(force = true)
     }
+
+    internal fun isForgeItemInProgress(lore: List<String>): Boolean =
+        lore.any { line ->
+            val lower = line.lowercase()
+            lower.contains("time remaining:") || lower.startsWith("currently making:")
+        }
 
     private fun isGuiJunkName(name: String): Boolean {
         val lower = name.trim().lowercase()
@@ -451,7 +460,8 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             val cleanName = TextUtils.clean(stack.hoverName.string)
             val sbId = TextUtils.skyblockId(stack)
             if (TextUtils.isHypixelGuiFiller(i, stack, cleanName, sbId)) continue
-            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 10) ?: continue
+            val summary = TextUtils.summarizeStack(i, stack, maxLoreLines = 28) ?: continue
+            if (session.key == "the_forge" && isForgeItemInProgress(summary.lore)) continue
             val (gKey, _) = TextUtils.classifyItemGroup(summary.skyblockId, summary.name, summary.lore)
             TextUtils.IconCache.record(gKey, stack, writer)
             items.add(summary)

@@ -22,6 +22,9 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
+import net.minecraft.util.Util
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.max
@@ -628,7 +631,11 @@ class RecipesScreen(
             if (hit(wikiBtnBounds)) {
                 persistState()
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
-                minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this, selected.skyblockId, selected.displayName))
+                val url = recipes.wikiUrlFor(selected.skyblockId) ?: (
+                    "https://hypixelskyblock.minecraft.wiki/w/" +
+                        URLEncoder.encode(selected.displayName.replace(' ', '_'), StandardCharsets.UTF_8).replace("+", "_")
+                    )
+                Util.getPlatform().openUri(url)
                 return true
             }
             if (hit(pinBtnBounds)) {

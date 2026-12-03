@@ -333,7 +333,7 @@ class SkyKitTests {
     }
 
     @Test
-    fun `Wiki extract parsing, NEU wiki URL lookup, and Storage open commands work cleanly`() {
+    fun `Forge ready filter, NEU wiki URL lookup, and Storage open commands work cleanly`() {
         val ioDir = Files.createTempDirectory("skykit-wiki-io")
         val itemsDir = ioDir.resolve("items")
         Files.createDirectories(itemsDir)
@@ -360,36 +360,8 @@ class SkyKitTests {
         assertEquals("sacks", storages.openCommandFor("sack_dungeon_sack", StorageCategory.SACKS))
         assertNull(storages.openCommandFor("10,64,20", StorageCategory.ISLAND))
 
-        assertEquals(
-            "Acacia Minion",
-            SkyKitWikiService.extractPageTitle("https://hypixelskyblock.minecraft.wiki/w/Acacia_Minion")
-        )
-        val wikiUri = java.net.URI.create(SkyKitWikiService.buildArticleQueryUrl("Titanium Drill DR-X655"))
-        assertTrue(wikiUri.toString().contains("prop=extracts%7Clinks"))
-
-        val sampleExtract = """
-            The Drill is a LEGENDARY item.
-
-            == Empty Table Section ==
-
-            == Usage ==
-            Uses 3,000 \uE00E Fuel per full tank.
-
-            == Trivia ==
-            Added in Dwarven Mines.
-        """.trimIndent().replace("\\uE00E", "\uE00E")
-        val article = SkyKitWikiService.parseMediaWikiExtract(
-            title = "Titanium Drill DR-X655",
-            url = "https://hypixelskyblock.minecraft.wiki/w/Titanium_Drill_DR-X655",
-            extract = sampleExtract,
-            rawLinks = listOf("Titanium Drill DR-X655", "File:Drill.png", "Divan's Alloy", "Dwarven Mines")
-        )
-        assertEquals(3, article.sections.size)
-        assertEquals("Overview", article.sections[0].title)
-        assertEquals("Usage", article.sections[1].title)
-        assertFalse(article.sections.any { it.title == "Empty Table Section" })
-        assertTrue(article.sections[1].paragraphs[0].contains("Uses 3,000 Fuel"))
-        assertEquals(listOf("Divan's Alloy", "Dwarven Mines"), article.relatedLinks)
+        assertTrue(storages.isForgeItemInProgress(listOf("Currently making: Refined Diamond", "Time Remaining: 7h 58m")))
+        assertFalse(storages.isForgeItemInProgress(listOf("Completed!", "Click to claim!")))
 
         // Price parsing & formatting tests
         val bzSample = """{"success":true,"products":{"LOG_2:1":{"quick_status":{"buyPrice":12.5,"sellPrice":1.2}},"ENCHANTED_DIAMOND":{"quick_status":{"buyPrice":1363.0,"sellPrice":1220.0}}}}"""
