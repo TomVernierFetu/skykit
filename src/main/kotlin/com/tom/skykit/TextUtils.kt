@@ -29,7 +29,8 @@ data class NeuVisualTemplate(
     val skullTexture: String = "",
     val skullSignature: String = "",
     val dyedColor: Int? = null,
-    val glint: Boolean = false
+    val glint: Boolean = false,
+    val lore: List<String> = emptyList()
 )
 
 object TextUtils {
@@ -198,7 +199,6 @@ object TextUtils {
     fun serializeIconStack(stack: ItemStack): JsonElement? = runCatching {
         if (stack.isEmpty) return null
         val copy = stack.copyWithCount(1)
-        copy.remove(DataComponents.LORE)
         ItemStack.CODEC.encodeStart(staticRegOps, copy).result().orElse(null)
     }.getOrNull()
 
@@ -207,7 +207,6 @@ object TextUtils {
         if (el.isJsonObject) {
             val copy = el.asJsonObject.deepCopy()
             copy.addProperty("count", 1)
-            copy.getAsJsonObject("components")?.remove("minecraft:lore")
             return ItemStack.CODEC.parse(staticRegOps, copy).result().orElse(null)
         }
         ItemStack.CODEC.parse(staticRegOps, el).result().orElse(null)
@@ -282,10 +281,10 @@ object TextUtils {
         }
     }
 
-    // Extrait ItemModel (pack Hypixel), SkullOwner (Base64), couleur cuir et glint depuis un nbttag NEU
-    fun parseNeuVisualTemplate(rawItemId: String, damage: Int, nbtTag: String): NeuVisualTemplate {
+    // Extrait ItemModel (pack Hypixel), SkullOwner (Base64), couleur cuir, glint et lore depuis NEU
+    fun parseNeuVisualTemplate(rawItemId: String, damage: Int, nbtTag: String, lore: List<String> = emptyList()): NeuVisualTemplate {
         val baseId = normalizeLegacyItemId(rawItemId, damage)
-        if (nbtTag.isBlank()) return NeuVisualTemplate(mcItemId = baseId)
+        if (nbtTag.isBlank()) return NeuVisualTemplate(mcItemId = baseId, lore = lore)
 
         val itemModel = nbtModelRegex.find(nbtTag)?.groupValues?.get(1)?.trim().orEmpty()
         val hasSkull = nbtTag.contains("SkullOwner:")
@@ -302,7 +301,8 @@ object TextUtils {
             skullTexture = skullTex,
             skullSignature = skullSig,
             dyedColor = dyedColor,
-            glint = glint
+            glint = glint,
+            lore = lore
         )
     }
 
@@ -350,6 +350,9 @@ object TextUtils {
         if (name.isNotEmpty()) {
             stack.set(DataComponents.CUSTOM_NAME, Component.literal(name))
         }
+        if (tpl.lore.isNotEmpty()) {
+            stack.set(DataComponents.LORE, ItemLore(tpl.lore.take(40).map { Component.literal(it) }))
+        }
         return stack
     }
 
@@ -357,6 +360,13 @@ object TextUtils {
         stack.has(DataComponents.ITEM_MODEL) ||
             stack.has(DataComponents.PROFILE) ||
             stack.has(DataComponents.DYED_COLOR)
+
+    private fun shouldUpgradeCachedIcon(existing: ItemStack?, incoming: ItemStack): Boolean {
+        if (existing == null) return true
+        if (hasRichVisuals(incoming) && !hasRichVisuals(existing)) return true
+        if (incoming.has(DataComponents.LORE) && !existing.has(DataComponents.LORE)) return true
+        return false
+    }
 
     fun resolveIconStack(
         groupKey: String,
@@ -426,8 +436,7 @@ object TextUtils {
         fun record(groupKey: String, stack: ItemStack, writer: AsyncStateWriter) {
             if (groupKey.isEmpty() || stack.isEmpty) return
             val existing = liveStacks[groupKey]
-            val shouldPersist = !rawJson.containsKey(groupKey) ||
-                (hasRichVisuals(stack) && (existing == null || !hasRichVisuals(existing)))
+            val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
             liveStacks[groupKey] = stack.copyWithCount(1)
             if (shouldPersist) {
                 serializeIconStack(stack)?.let { encoded ->
@@ -442,8 +451,7 @@ object TextUtils {
             deserializeIconStack(el)?.let { stack ->
                 if (!stack.isEmpty) {
                     val existing = liveStacks[groupKey]
-                    val shouldPersist = !rawJson.containsKey(groupKey) ||
-                        (hasRichVisuals(stack) && (existing == null || !hasRichVisuals(existing)))
+                    val shouldPersist = !rawJson.containsKey(groupKey) || shouldUpgradeCachedIcon(existing, stack)
                     liveStacks[groupKey] = stack
                     if (shouldPersist) {
                         serializeIconStack(stack)?.let { cleanJson ->

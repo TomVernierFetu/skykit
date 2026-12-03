@@ -68,7 +68,8 @@ data class StorageSourceRef(
     val sourceLabel: String,
     val detailText: String,
     val count: Int,
-    val chestKey: String? = null
+    val chestKey: String? = null,
+    val openCommand: String? = null
 )
 
 data class UnifiedStorageItem(
@@ -257,7 +258,7 @@ class StorageTracker(private val writer: AsyncStateWriter) {
             val invFirstSlot = LinkedHashMap<String, Int>()
             for (slot in 0 until minOf(player.inventory.containerSize, 36)) {
                 val stack = player.inventory.getItem(slot)
-                val sum = TextUtils.summarizeStack(slot, stack, maxLoreLines = 10) ?: continue
+                val sum = TextUtils.summarizeStack(slot, stack, maxLoreLines = 28) ?: continue
                 if (TextUtils.isHypixelGuiFiller(slot, stack, sum.name, sum.skyblockId)) continue
                 if (sum.skyblockId == "SKYBLOCK_MENU") continue
                 val (gKey, dispName) = TextUtils.classifyItemGroup(sum.skyblockId, sum.name, sum.lore)
@@ -321,7 +322,8 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                         category = container.category,
                         sourceLabel = container.label,
                         detailText = container.title,
-                        count = list.sumOf { it.count }
+                        count = list.sumOf { it.count },
+                        openCommand = openCommandFor(container.key, container.category)
                     )
                 )
             }
@@ -342,7 +344,8 @@ class StorageTracker(private val writer: AsyncStateWriter) {
                     category = StorageCategory.SACKS,
                     sourceLabel = "Sacks",
                     detailText = "SkyBlock Sacks (live)",
-                    count = sack.amount
+                    count = sack.amount,
+                    openCommand = "sacks"
                 )
             )
         }
@@ -371,6 +374,14 @@ class StorageTracker(private val writer: AsyncStateWriter) {
         val totalItemsInStorages = capturedStorages.values.sumOf { c -> c.items.sumOf { it.count } } +
             sacksCache.sumOf { it.amount }
         return Triple(storagesCount, sacksCount, totalItemsInStorages)
+    }
+
+    internal fun openCommandFor(containerKey: String, category: StorageCategory): String? = when (category) {
+        StorageCategory.BACKPACK -> containerKey.removePrefix("bp_").toIntOrNull()?.let { "bp $it" } ?: "storage"
+        StorageCategory.ENDER_CHEST -> containerKey.removePrefix("ec_").toIntOrNull()?.let { "ec $it" } ?: "storage"
+        StorageCategory.PERSONAL_VAULT -> "pv"
+        StorageCategory.SACKS -> "sacks"
+        else -> null
     }
 
     private fun classifyMenuTitle(cleanTitle: String): Triple<String, StorageCategory, String>? {

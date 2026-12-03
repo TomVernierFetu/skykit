@@ -331,4 +331,63 @@ class SkyKitTests {
         assertEquals("Jacob's Contest", ev0.nextEvent)
         writer.shutdown()
     }
+
+    @Test
+    fun `Wiki extract parsing, NEU wiki URL lookup, and Storage open commands work cleanly`() {
+        val ioDir = Files.createTempDirectory("skykit-wiki-io")
+        val itemsDir = ioDir.resolve("items")
+        Files.createDirectories(itemsDir)
+        Files.writeString(
+            itemsDir.resolve("ACACIA_GENERATOR_1.json"),
+            """{"internalname":"ACACIA_GENERATOR_1","displayname":"§9Acacia Minion I","itemid":"minecraft:skull","lore":["§7Generates acacia logs"],"infoType":"WIKI_URL","info":["https://hypixelskyblock.minecraft.wiki/w/Acacia_Minion"]}"""
+        )
+
+        val writer = AsyncStateWriter(ioDir)
+        val chat = ChatTracker(writer)
+        val collector = StateCollector(writer, chat)
+        val chests = IslandChestTracker(writer, collector)
+        val storages = StorageTracker(writer)
+        val recipes = RecipeTracker(writer, collector, chests, storages)
+        recipes.loadFromDirectory(itemsDir)
+
+        assertEquals(
+            "https://hypixelskyblock.minecraft.wiki/w/Acacia_Minion",
+            recipes.wikiUrlFor("ACACIA_GENERATOR_1")
+        )
+        assertEquals("bp 4", storages.openCommandFor("bp_4", StorageCategory.BACKPACK))
+        assertEquals("ec 2", storages.openCommandFor("ec_2", StorageCategory.ENDER_CHEST))
+        assertEquals("pv", storages.openCommandFor("personal_vault", StorageCategory.PERSONAL_VAULT))
+        assertEquals("sacks", storages.openCommandFor("sack_dungeon_sack", StorageCategory.SACKS))
+        assertNull(storages.openCommandFor("10,64,20", StorageCategory.ISLAND))
+
+        assertEquals(
+            "Acacia Minion",
+            SkyKitWikiService.extractPageTitle("https://hypixelskyblock.minecraft.wiki/w/Acacia_Minion")
+        )
+
+        val sampleExtract = """
+            The Drill is a LEGENDARY item.
+
+            == Empty Table Section ==
+
+            == Usage ==
+            Uses 3,000 \uE00E Fuel per full tank.
+
+            == Trivia ==
+            Added in Dwarven Mines.
+        """.trimIndent().replace("\\uE00E", "\uE00E")
+        val article = SkyKitWikiService.parseMediaWikiExtract(
+            title = "Titanium Drill DR-X655",
+            url = "https://hypixelskyblock.minecraft.wiki/w/Titanium_Drill_DR-X655",
+            extract = sampleExtract,
+            rawLinks = listOf("Titanium Drill DR-X655", "File:Drill.png", "Divan's Alloy", "Dwarven Mines")
+        )
+        assertEquals(3, article.sections.size)
+        assertEquals("Overview", article.sections[0].title)
+        assertEquals("Usage", article.sections[1].title)
+        assertFalse(article.sections.any { it.title == "Empty Table Section" })
+        assertTrue(article.sections[1].paragraphs[0].contains("Uses 3,000 Fuel"))
+        assertEquals(listOf("Divan's Alloy", "Dwarven Mines"), article.relatedLinks)
+        writer.shutdown()
+    }
 }

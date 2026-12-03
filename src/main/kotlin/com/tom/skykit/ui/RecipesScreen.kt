@@ -137,6 +137,7 @@ class RecipesScreen(
     private val foldHitboxes = ArrayList<FoldRowHitbox>()
     private val waypointHitboxes = ArrayList<WaypointHitbox>()
     private var pinBtnBounds: IntArray? = null
+    private var wikiBtnBounds: IntArray? = null
     private var minusBtnBounds: IntArray? = null
     private var plusBtnBounds: IntArray? = null
     private var expandCollapseBtnBounds: IntArray? = null
@@ -316,6 +317,7 @@ class RecipesScreen(
         foldHitboxes.clear()
         waypointHitboxes.clear()
         pinBtnBounds = null
+        wikiBtnBounds = null
         minusBtnBounds = null
         plusBtnBounds = null
         expandCollapseBtnBounds = null
@@ -452,7 +454,7 @@ class RecipesScreen(
         val icon = TextUtils.IconCache.resolve(selected.skyblockId, selected.skyblockId, selected.displayName, selected.mcItemId)
         graphics.item(icon, padX, ry + 7)
 
-        val pinW = 74
+        val pinW = 70
         val pinH = 16
         val pinX = padX + innerW - pinW
         val pinY = ry + 7
@@ -473,7 +475,18 @@ class RecipesScreen(
         graphics.centeredText(font, pinLabel, pinX + pinW / 2, pinY + 4, if (isPinned) 0xFFFFE57F.toInt() else if (atLimit) 0xFFFF9999.toInt() else 0xFFE0E6F2.toInt())
         pinBtnBounds = intArrayOf(pinX, pinY, pinW, pinH)
 
-        val titleMaxW = max(50, pinX - (padX + 20) - 6)
+        val wikiW = 34
+        val wikiX = pinX - wikiW - 4
+        val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in pinY until (pinY + pinH)
+        drawBevelBox(
+            graphics, wikiX, pinY, wikiW, pinH,
+            if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
+            0xFF55C8E8.toInt()
+        )
+        graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, pinY + 4, 0xFFCCF8FF.toInt())
+        wikiBtnBounds = intArrayOf(wikiX, pinY, wikiW, pinH)
+
+        val titleMaxW = max(50, wikiX - (padX + 20) - 6)
         graphics.text(font, trimText("§f${selected.displayName}", titleMaxW), padX + 20, ry + 7, 0xFFFFFFFF.toInt())
 
         val statusTxt = if (plan.allReady) "§aAll materials ready!" else "§e${plan.rawMaterials.count { it.missing > 0L }} missing raw item(s)"
@@ -626,6 +639,12 @@ class RecipesScreen(
 
         val selected = cachedPlan?.recipe
         if (selected != null) {
+            if (hit(wikiBtnBounds)) {
+                persistState()
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this, selected.skyblockId, selected.displayName))
+                return true
+            }
             if (hit(pinBtnBounds)) {
                 recipes.togglePin(selected.skyblockId, targetAmount)
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)

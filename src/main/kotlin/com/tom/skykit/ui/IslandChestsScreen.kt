@@ -2,6 +2,7 @@ package com.tom.skykit.ui
 
 import com.tom.skykit.IslandChestEntry
 import com.tom.skykit.IslandChestTracker
+import com.tom.skykit.SkyKitScreens
 import com.tom.skykit.StorageFilterGroup
 import com.tom.skykit.StorageScanAudit
 import com.tom.skykit.StorageTracker
@@ -15,6 +16,7 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
+import net.minecraft.world.item.ItemStack
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.max
@@ -51,6 +53,23 @@ class IslandChestsScreen(
         val h: Int
     )
 
+    private data class OpenCmdHitbox(
+        val command: String,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int
+    )
+
+    private data class WikiHitbox(
+        val skyblockId: String,
+        val itemName: String,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int
+    )
+
     private data class SlotHitbox(
         val key: String,
         val x: Int,
@@ -58,10 +77,10 @@ class IslandChestsScreen(
         val size: Int
     )
 
-    private data class TooltipData(
-        val title: String,
-        val lines: List<String>
-    )
+    private sealed class PendingTooltip {
+        data class Custom(val title: String, val lines: List<String>) : PendingTooltip()
+        data class NativeItem(val stack: ItemStack, val item: UnifiedStorageItem, val shownCount: Int) : PendingTooltip()
+    }
 
     private data class PendingSlotCount(
         val text: String,
@@ -92,6 +111,8 @@ class IslandChestsScreen(
     private var scanToggleBtn: Button? = null
 
     private val highlightHitboxes = ArrayList<HighlightHitbox>()
+    private val openCmdHitboxes = ArrayList<OpenCmdHitbox>()
+    private var wikiHitbox: WikiHitbox? = null
     private val slotHitboxes = ArrayList<SlotHitbox>()
 
     private val panelW get() = min(width - 24, 580).coerceAtLeast(min(width - 14, 370))
@@ -251,6 +272,8 @@ class IslandChestsScreen(
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
 
         highlightHitboxes.clear()
+        openCmdHitboxes.clear()
+        wikiHitbox = null
         slotHitboxes.clear()
 
         if (catalogCache.isEmpty()) {
@@ -263,9 +286,16 @@ class IslandChestsScreen(
         val q = searchQuery.trim().lowercase()
         val pendingTooltip = renderStorageSplit(graphics, islandSum.chests, q, mouseX, mouseY)
 
-        pendingTooltip?.let {
-            graphics.nextStratum()
-            drawHoverTooltip(graphics, it, mouseX, mouseY)
+        when (pendingTooltip) {
+            is PendingTooltip.Custom -> {
+                graphics.nextStratum()
+                drawCustomTooltip(graphics, pendingTooltip, mouseX, mouseY)
+            }
+            is PendingTooltip.NativeItem -> {
+                val lines = buildNativeItemTooltip(pendingTooltip.stack, pendingTooltip.item, pendingTooltip.shownCount)
+                graphics.setComponentTooltipForNextFrame(font, lines, mouseX, mouseY)
+            }
+            null -> Unit
         }
     }
 
@@ -275,7 +305,7 @@ class IslandChestsScreen(
         query: String,
         mouseX: Int,
         mouseY: Int
-    ): TooltipData? {
+    ): PendingTooltip? {
         val items = filteredAndSortedUnified(catalogCache, query)
         val selectedItem = items.firstOrNull { it.groupKey == selectedGroupKey } ?: items.firstOrNull()
         val activeKey = selectedItem?.groupKey
@@ -290,7 +320,7 @@ class IslandChestsScreen(
         val gh = bodyH
         drawBevelBox(graphics, gx, gy, gw, gh, 0xFF151820.toInt(), 0xFF2E3545.toInt())
 
-        var tooltip: TooltipData? = null
+        var tooltip: PendingTooltip? = null
         var gridTopOffset = 0
         if (scanAudit.hasMissing) {
             val alertH = 16
@@ -303,12 +333,12 @@ class IslandChestsScreen(
                 if (alertHover) 0xFF3E2D12.toInt() else 0xFF2D210E.toInt(),
                 if (alertHover) 0xFFFFCA45.toInt() else 0xFFB8862B.toInt()
             )
-            val summaryMsg = "§e⚠ Scan incomplet (${scanAudit.missingItems.size}) §7- ${scanAudit.missingItems.first()}"
+            val summaryMsg = "§e⚠ Incomplete scan (${scanAudit.missingItems.size}) §7- ${scanAudit.missingItems.first()}"
             graphics.text(font, trimText(summaryMsg, aw - 8), ax + 4, ay + 4, 0xFFFFE082.toInt())
             if (alertHover) {
-                tooltip = TooltipData(
-                    title = "§e⚠ Éléments non scannés",
-                    lines = scanAudit.missingItems.map { "§7• §f$it" } + "§8Ouvrez ces menus/coffres pour compléter l'index."
+                tooltip = PendingTooltip.Custom(
+                    title = "§e⚠ Unscanned Storage",
+                    lines = scanAudit.missingItems.map { "§7• §f$it" } + "§8Open these menus/chests to complete your index."
                 )
             }
             gridTopOffset = alertH + 4
@@ -377,20 +407,7 @@ class IslandChestsScreen(
                 slotHitboxes.add(SlotHitbox(item.groupKey, sx, sy, slotBoxSize))
 
                 if (isHovered) {
-                    val lines = ArrayList<String>()
-                    if (item.skyblockId.isNotEmpty()) lines.add("§8ID: ${item.skyblockId}")
-                    val totalLine = if (sourceFilter == StorageFilterGroup.ALL) {
-                        "§bTotal: §e${formatNum(item.totalCount)} §7(${item.sources.size} sources)"
-                    } else {
-                        "§b${sourceFilter.label}: §e${formatNum(shownCount)} §7(Total: ${formatNum(item.totalCount)})"
-                    }
-                    lines.add(totalLine)
-                    item.sources.take(4).forEach { src ->
-                        lines.add("  ${src.category.badgeColor}[${src.sourceLabel}] §7x${formatNum(src.count)}")
-                    }
-                    if (item.sources.size > 4) lines.add("  §8... +${item.sources.size - 4} more")
-                    lines.add("§8Click to inspect sources")
-                    tooltip = TooltipData("§f${item.name}", lines)
+                    tooltip = PendingTooltip.NativeItem(icon, item, shownCount)
                 }
             }
 
@@ -446,8 +463,21 @@ class IslandChestsScreen(
         graphics.item(icon, padX, dy + 7)
         graphics.itemDecorations(font, icon, padX, dy + 7, "")
 
+        val wikiW = 34
+        val wikiH = 14
+        val wikiX = dx + dw - 7 - wikiW
+        val wikiY = dy + 7
+        val wikiHover = mouseX in wikiX until (wikiX + wikiW) && mouseY in wikiY until (wikiY + wikiH)
+        drawBevelBox(
+            graphics, wikiX, wikiY, wikiW, wikiH,
+            if (wikiHover) 0xFF28475C.toInt() else 0xFF1A2D3D.toInt(),
+            0xFF55C8E8.toInt()
+        )
+        graphics.centeredText(font, "Wiki", wikiX + wikiW / 2, wikiY + 3, 0xFFCCF8FF.toInt())
+        wikiHitbox = WikiHitbox(selected.skyblockId, selected.name, wikiX, wikiY, wikiW, wikiH)
+
         val nameX = padX + 20
-        val nameMaxW = max(40, dx + dw - nameX - 7)
+        val nameMaxW = max(40, wikiX - nameX - 4)
         graphics.text(font, trimText("§f${selected.name}", nameMaxW), nameX, dy + 7, 0xFFFFFFFF.toInt())
 
         val filteredCnt = selected.countForFilter(sourceFilter)
@@ -530,6 +560,22 @@ class IslandChestsScreen(
                     graphics.centeredText(font, "View", btnX + btnW / 2, btnY + 3, 0xFFCCF8FF.toInt())
                     highlightHitboxes.add(HighlightHitbox(listOf(src.chestKey), selected.name, btnX, btnY, btnW, btnH))
                     textRight = btnX - 4
+                } else if (src.openCommand != null) {
+                    val btnW = 34
+                    val btnH = 14
+                    val btnX = rx + rw - btnW - 4
+                    val btnY = curY + (rowH - btnH) / 2
+                    val btnHovered = inList &&
+                        mouseX in btnX until (btnX + btnW) &&
+                        mouseY in max(listTop + 1, btnY) until min(listTop + listHeight - 1, btnY + btnH)
+                    drawBevelBox(
+                        graphics, btnX, btnY, btnW, btnH,
+                        if (btnHovered) 0xFF23593D.toInt() else 0xFF183D2A.toInt(),
+                        0xFF4ADE80.toInt()
+                    )
+                    graphics.centeredText(font, "Open", btnX + btnW / 2, btnY + 3, 0xFFD9FFE8.toInt())
+                    openCmdHitboxes.add(OpenCmdHitbox(src.openCommand, btnX, btnY, btnW, btnH))
+                    textRight = btnX - 4
                 }
 
                 val textW = max(40, textRight - rx - 5)
@@ -577,7 +623,38 @@ class IslandChestsScreen(
         graphics.fill(barX, barY, barX + 3, barY + barH, 0xFF66EE99.toInt())
     }
 
-    private fun drawHoverTooltip(graphics: GuiGraphicsExtractor, tip: TooltipData, mouseX: Int, mouseY: Int) {
+    private fun buildNativeItemTooltip(
+        stack: ItemStack,
+        item: UnifiedStorageItem,
+        shownCount: Int
+    ): List<Component> {
+        val lines = Screen.getTooltipFromItem(minecraft, stack).toMutableList()
+        if (lines.size <= 1 && item.sampleLore.isNotEmpty()) {
+            for (raw in item.sampleLore.take(18)) {
+                lines.add(Component.literal("§7$raw"))
+            }
+        }
+        lines.add(Component.literal("§8--------------------"))
+        val totalLine = if (sourceFilter == StorageFilterGroup.ALL) {
+            "§bSkyKit Total: §e${formatNum(item.totalCount)} §7(${item.sources.size} sources)"
+        } else {
+            "§bSkyKit ${sourceFilter.label}: §e${formatNum(shownCount)} §7(Total: ${formatNum(item.totalCount)})"
+        }
+        lines.add(Component.literal(totalLine))
+        item.sources.take(5).forEach { src ->
+            lines.add(Component.literal("  ${src.category.badgeColor}[${src.sourceLabel}] §7x${formatNum(src.count)}"))
+        }
+        if (item.sources.size > 5) {
+            lines.add(Component.literal("  §8... +${item.sources.size - 5} more"))
+        }
+        if (item.skyblockId.isNotEmpty()) {
+            lines.add(Component.literal("§8ID: ${item.skyblockId}"))
+        }
+        lines.add(Component.literal("§8Click slot to inspect / open"))
+        return lines
+    }
+
+    private fun drawCustomTooltip(graphics: GuiGraphicsExtractor, tip: PendingTooltip.Custom, mouseX: Int, mouseY: Int) {
         val allLines = listOf(tip.title) + tip.lines
         val maxW = allLines.maxOfOrNull { font.width(it) } ?: 80
         val boxW = min(width - 16, maxW + 14)
@@ -625,6 +702,29 @@ class IslandChestsScreen(
                 tracker.highlightChests(box.keys, box.label)
                 AbstractWidget.playButtonClickSound(minecraft.soundManager)
                 minecraft.gui.setScreen(null)
+                return true
+            }
+        }
+
+        for (cmdBox in openCmdHitboxes) {
+            if (mx in cmdBox.x.toDouble()..(cmdBox.x + cmdBox.w).toDouble() &&
+                my in cmdBox.y.toDouble()..(cmdBox.y + cmdBox.h).toDouble()
+            ) {
+                persistSessionState()
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                minecraft.gui.setScreen(null)
+                minecraft.player?.connection?.sendCommand(cmdBox.command)
+                return true
+            }
+        }
+
+        wikiHitbox?.let { wb ->
+            if (mx in wb.x.toDouble()..(wb.x + wb.w).toDouble() &&
+                my in wb.y.toDouble()..(wb.y + wb.h).toDouble()
+            ) {
+                persistSessionState()
+                AbstractWidget.playButtonClickSound(minecraft.soundManager)
+                minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this, wb.skyblockId, wb.itemName))
                 return true
             }
         }

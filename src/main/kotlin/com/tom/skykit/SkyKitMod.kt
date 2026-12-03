@@ -30,10 +30,11 @@ import net.minecraft.world.InteractionResult
 import kotlin.math.roundToInt
 
 object SkyKitMod : ClientModInitializer {
-    private enum class PendingScreen { NONE, PHONE, CONFIG, QOL_CONFIG, ANIM_CONFIG, STORAGE, RECIPES, HUD_EDIT }
+    private enum class PendingScreen { NONE, PHONE, CONFIG, QOL_CONFIG, ANIM_CONFIG, STORAGE, RECIPES, HUD_EDIT, WIKI }
 
     private var pendingScreen = PendingScreen.NONE
     private var pendingRecipeQuery = ""
+    private var pendingWikiQuery = ""
     private val skykitKeyCategory by lazy {
         KeyMapping.Category.register(Identifier.fromNamespaceAndPath("skykit", "general"))
     }
@@ -124,6 +125,12 @@ object SkyKitMod : ClientModInitializer {
                 PendingScreen.HUD_EDIT -> {
                     pendingScreen = PendingScreen.NONE
                     SkyKitScreens.createHudEditScreen(null)?.let { mc.gui.setScreen(it) }
+                }
+                PendingScreen.WIKI -> {
+                    pendingScreen = PendingScreen.NONE
+                    val q = pendingWikiQuery
+                    pendingWikiQuery = ""
+                    mc.gui.setScreen(SkyKitScreens.createWikiScreen(null, query = q))
                 }
                 PendingScreen.NONE -> Unit
             }
@@ -264,6 +271,22 @@ object SkyKitMod : ClientModInitializer {
                     pendingScreen = PendingScreen.RECIPES
                     1
                 })
+                .then(
+                    ClientCommands.literal("wiki")
+                        .executes {
+                            pendingWikiQuery = ""
+                            pendingScreen = PendingScreen.WIKI
+                            1
+                        }
+                        .then(
+                            ClientCommands.argument("query", StringArgumentType.greedyString())
+                                .executes { ctx ->
+                                    pendingWikiQuery = StringArgumentType.getString(ctx, "query")
+                                    pendingScreen = PendingScreen.WIKI
+                                    1
+                                }
+                        )
+                )
                 .then(ClientCommands.literal("scan").executes { ctx ->
                     val on = islandChests.toggleScanMode()
                     ctx.source.sendFeedback(

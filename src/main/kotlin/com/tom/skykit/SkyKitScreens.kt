@@ -10,6 +10,7 @@ import com.tom.skykit.ui.ModMainScreen
 import com.tom.skykit.ui.ModUiMeta
 import com.tom.skykit.ui.RecipesScreen
 import com.tom.skykit.ui.SkyKitPhoneScreen
+import com.tom.skykit.ui.WikiScreen
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
@@ -82,6 +83,11 @@ object SkyKitScreens {
     fun createHudEditScreen(parent: Screen?): Screen? {
         val recipes = recipesRef ?: return null
         return HudEditScreen(parent, recipes)
+    }
+
+    fun createWikiScreen(parent: Screen?, skyblockId: String = "", query: String = ""): Screen {
+        val wikiUrl = if (skyblockId.isNotEmpty()) recipesRef?.wikiUrlFor(skyblockId) ?: "" else ""
+        return WikiScreen(parent, initialQuery = query, initialTitleOrUrl = wikiUrl)
     }
 
     fun createConfigScreen(parent: Screen?, initialCategoryId: String? = null): Screen {

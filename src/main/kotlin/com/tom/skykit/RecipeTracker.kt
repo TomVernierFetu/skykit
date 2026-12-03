@@ -145,6 +145,7 @@ class RecipeTracker(
     private val recipes = LinkedHashMap<String, SkyblockRecipe>()
     private val itemNames = HashMap<String, String>()
     private val itemMcIds = HashMap<String, String>()
+    private val itemWikiUrls = HashMap<String, String>()
     private val pinnedRecipes = ArrayList<PinnedRecipeEntry>()
 
     @Volatile
@@ -311,6 +312,7 @@ class RecipeTracker(
         val loadedNames = HashMap<String, String>()
         val loadedMcIds = HashMap<String, String>()
         val loadedVisuals = HashMap<String, NeuVisualTemplate>()
+        val loadedWikiUrls = HashMap<String, String>()
 
         Files.list(itemsDir).use { stream ->
             stream.filter { it.fileName.toString().endsWith(".json") }.forEach { file ->
@@ -325,7 +327,11 @@ class RecipeTracker(
                     val rawMc = obj.get("itemid")?.asString ?: ""
                     val damage = obj.get("damage")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
                     val nbtTag = obj.get("nbttag")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
-                    val visual = TextUtils.parseNeuVisualTemplate(rawMc, damage, nbtTag)
+                    val loreList = obj.getAsJsonArray("lore")
+                        ?.mapNotNull { el -> el.takeIf { it.isJsonPrimitive }?.asString }
+                        ?.take(40)
+                        ?: emptyList()
+                    val visual = TextUtils.parseNeuVisualTemplate(rawMc, damage, nbtTag, loreList)
                     val mcId = visual.mcItemId
                     loadedNames[id] = disp
                     if (rawId != id) loadedNames.putIfAbsent(rawId, disp)
@@ -335,6 +341,15 @@ class RecipeTracker(
                     }
                     loadedVisuals[id] = visual
                     if (rawId != id) loadedVisuals.putIfAbsent(rawId, visual)
+
+                    if (obj.get("infoType")?.asString == "WIKI_URL") {
+                        obj.getAsJsonArray("info")?.firstOrNull()?.takeIf { it.isJsonPrimitive }?.asString?.let { wikiUrl ->
+                            if (wikiUrl.startsWith("http")) {
+                                loadedWikiUrls[id] = wikiUrl
+                                if (rawId != id) loadedWikiUrls.putIfAbsent(rawId, wikiUrl)
+                            }
+                        }
+                    }
 
                     parseNeuRecipe(id, disp, mcId, obj)?.let { recipe ->
                         loadedRecipes[id] = recipe
@@ -351,6 +366,8 @@ class RecipeTracker(
             itemNames.putAll(loadedNames)
             itemMcIds.clear()
             itemMcIds.putAll(loadedMcIds)
+            itemWikiUrls.clear()
+            itemWikiUrls.putAll(loadedWikiUrls)
             repoGeneration++
         }
         return loadedRecipes.size
@@ -444,6 +461,11 @@ class RecipeTracker(
     fun recipeFor(skyblockId: String): SkyblockRecipe? = synchronized(this) {
         val canon = TextUtils.canonicalSkyblockId(skyblockId)
         recipes[canon] ?: recipes[skyblockId.uppercase()]
+    }
+
+    fun wikiUrlFor(skyblockId: String): String? = synchronized(this) {
+        val canon = TextUtils.canonicalSkyblockId(skyblockId)
+        itemWikiUrls[canon] ?: itemWikiUrls[skyblockId.uppercase()]
     }
 
     fun pinnedList(): List<PinnedRecipeEntry> = pinnedRecipes.toList()

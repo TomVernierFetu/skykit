@@ -51,9 +51,9 @@ class SkyKitPhoneScreen(
     private val hitboxes = ArrayList<AppHitbox>()
 
     private val phoneW get() = min(width - 24, 224).coerceAtLeast(196)
-    private val phoneH get() = min(height - 20, 294).coerceAtLeast(242)
+    private val phoneH get() = min(height - 16, 326).coerceAtLeast(258)
     private val phoneX get() = (width - phoneW) / 2
-    private val phoneY get() = max(10, (height - phoneH) / 2)
+    private val phoneY get() = max(8, (height - phoneH) / 2)
 
     private val apps: List<PhoneApp> by lazy {
         listOf(
@@ -67,7 +67,7 @@ class SkyKitPhoneScreen(
                 },
                 alertProvider = {
                     val audit = storages.getScanAudit(islandChests, minecraft)
-                    if (audit.hasMissing) "§e⚠ ${audit.missingItems.size} à scanner" else null
+                    if (audit.hasMissing) "§e⚠ ${audit.missingItems.size} to scan" else null
                 },
                 icon = ItemStack(Items.CHEST),
                 accent = 0xFF00DCF5.toInt(),
@@ -87,6 +87,17 @@ class SkyKitPhoneScreen(
                 accent = 0xFFFFD155.toInt(),
                 onLaunch = {
                     minecraft.gui.setScreen(SkyKitScreens.createRecipesScreen(this))
+                }
+            ),
+            PhoneApp(
+                id = "wiki",
+                label = "Wiki",
+                subProvider = { "SkyBlock Encyclopedia" },
+                alertProvider = { null },
+                icon = ItemStack(Items.BOOK),
+                accent = 0xFF8BE9FD.toInt(),
+                onLaunch = {
+                    minecraft.gui.setScreen(SkyKitScreens.createWikiScreen(this))
                 }
             ),
             PhoneApp(
@@ -171,9 +182,9 @@ class SkyKitPhoneScreen(
         val listY = bannerY + bannerH + 10
         val listW = pw - 18
         val bottomAreaH = 42
-        val availH = max(110, ph - (listY - py) - bottomAreaH)
-        val gap = 8
-        val tileH = ((availH - (apps.size - 1) * gap) / apps.size).coerceIn(36, 52)
+        val availH = max(130, ph - (listY - py) - bottomAreaH)
+        val gap = 6
+        val tileH = ((availH - (apps.size - 1) * gap) / apps.size).coerceIn(32, 44)
 
         for ((idx, app) in apps.withIndex()) {
             val ty = listY + idx * (tileH + gap)
