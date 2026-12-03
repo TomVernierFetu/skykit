@@ -267,24 +267,30 @@ class RecipeTracker(
                 val standaloneItemsDir = standaloneRoot.resolve("items")
                 val metaFile = standaloneRoot.resolve(".neu_manifest_cache.json")
 
-                if (externalDir != null) {
-                    val count = loadFromDirectory(externalDir)
-                    repoState = if (count > 0) RepoState.READY else RepoState.NOT_FOUND
-                    statusDetail = if (count > 0) "$count recipes loaded" else "0 recipes found"
-                    return@Thread
+                // Chargement rapide initial (repo autonome SkyKit en priorite s'il est complet)
+                val standaloneCount = countItemJsons(standaloneItemsDir)
+                val externalCount = if (externalDir != null) countItemJsons(externalDir) else 0
+                val cachedCount = when {
+                    standaloneCount >= 7000 || (standaloneCount > 0 && standaloneCount >= externalCount) ->
+                        loadFromDirectory(standaloneItemsDir)
+                    externalDir != null && externalCount > 0 ->
+                        loadFromDirectory(externalDir)
+                    else -> 0
                 }
-
-                // Mode autonome: cache local puis sync differentielle via sb-skyblock-data
-                val cachedCount = if (hasItemJsons(standaloneItemsDir)) loadFromDirectory(standaloneItemsDir) else 0
                 if (cachedCount > 0) {
                     repoState = RepoState.READY
                     statusDetail = "$cachedCount recipes loaded"
                 }
 
+                // Maintient toujours le repo autonome SkyKit a jour (9000+ items)
                 val sync = NeuRepoClient.syncWithMirror(standaloneItemsDir, metaFile, forceReload) { progress ->
                     statusDetail = progress
                 }
-                if (sync.updated || (cachedCount == 0 && sync.ok)) {
+                val syncedStandaloneCount = countItemJsons(standaloneItemsDir)
+                if (sync.updated ||
+                    (syncedStandaloneCount >= 7000 && standaloneCount < syncedStandaloneCount) ||
+                    (cachedCount == 0 && sync.ok)
+                ) {
                     val count = loadFromDirectory(standaloneItemsDir)
                     repoState = if (count > 0) RepoState.READY else RepoState.NOT_FOUND
                     statusDetail = if (count > 0) "$count recipes (${sync.mode})" else sync.message
@@ -338,21 +344,26 @@ class RecipeTracker(
 
     internal fun findExternalItemsDir(gameDir: Path): Path? {
         val candidates = listOf(
+            gameDir.resolve("config/skyblocker/item-repo/items"),
             gameDir.resolve("skyhanni/neurepo/items"),
             gameDir.resolve("meowdding-repo-cache/neu/items"),
             gameDir.resolve("config/skyblocker/neu-repo/items"),
             gameDir.resolve("skyblocker/neu-repo/items")
         )
-        return candidates.firstOrNull { hasItemJsons(it) }
+        return candidates
+            .map { it to countItemJsons(it) }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
     }
 
-    private fun hasItemJsons(dir: Path): Boolean {
-        if (!Files.isDirectory(dir)) return false
+    private fun countItemJsons(dir: Path): Int {
+        if (!Files.isDirectory(dir)) return 0
         return runCatching {
             Files.list(dir).use { stream ->
-                stream.anyMatch { it.fileName.toString().endsWith(".json") }
+                stream.filter { it.fileName.toString().endsWith(".json") }.count().toInt()
             }
-        }.getOrDefault(false)
+        }.getOrDefault(0)
     }
 
     internal fun loadFromDirectory(itemsDir: Path): Int {
@@ -501,7 +512,8 @@ class RecipeTracker(
         val parts = trimmed.split(':', limit = 2)
         val rawId = TextUtils.canonicalSkyblockId(parts[0])
         if (rawId.isEmpty()) return null
-        val qty = parts.getOrNull(1)?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val rawQty = parts.getOrNull(1)?.trim()
+        val qty = (rawQty?.toIntOrNull() ?: rawQty?.toDoubleOrNull()?.roundToInt() ?: 1).coerceAtLeast(1)
         return rawId to qty
     }
 

@@ -535,6 +535,30 @@ class SkyKitTests {
         iconWriter.shutdown()
         assertEquals("upgraded", AsyncStateWriter(iconDir).loadIconsJson()["HOE"]?.asString)
 
+        // Decimal Forge quantities (e.g. DRILL_ENGINE:5.0) and largest external repo selection
+        val forgeFloatDir = Files.createTempDirectory("skykit-forge-float")
+        val floatItems = forgeFloatDir.resolve("items")
+        Files.createDirectories(floatItems)
+        Files.writeString(
+            floatItems.resolve("AMBER_POLISHED_DRILL_ENGINE.json"),
+            """{"internalname":"AMBER_POLISHED_DRILL_ENGINE","displayname":"§6Amber-Polished Drill Engine","itemid":"minecraft:player_head","recipes":[{"type":"forge","inputs":["DRILL_ENGINE:5.0","PRECURSOR_APPARATUS:16.0","PLASMA:32.0"],"count":1.0,"duration":30}]}"""
+        )
+        assertEquals(1, recipes3.loadFromDirectory(floatItems))
+        val engineRec = recipes3.recipeFor("AMBER_POLISHED_DRILL_ENGINE")!!
+        assertEquals(5, engineRec.ingredients.first { it.skyblockId == "DRILL_ENGINE" }.count)
+        assertEquals(16, engineRec.ingredients.first { it.skyblockId == "PRECURSOR_APPARATUS" }.count)
+        assertEquals(32, engineRec.ingredients.first { it.skyblockId == "PLASMA" }.count)
+
+        val mockGame = Files.createTempDirectory("skykit-ext-repo")
+        val partialSh = mockGame.resolve("skyhanni/neurepo/items")
+        val fullSb = mockGame.resolve("config/skyblocker/item-repo/items")
+        Files.createDirectories(partialSh)
+        Files.createDirectories(fullSb)
+        Files.writeString(partialSh.resolve("A.json"), "{}")
+        Files.writeString(fullSb.resolve("A.json"), "{}")
+        Files.writeString(fullSb.resolve("B.json"), "{}")
+        assertEquals(fullSb, recipes3.findExternalItemsDir(mockGame))
+
         writer3.shutdown()
     }
 }
