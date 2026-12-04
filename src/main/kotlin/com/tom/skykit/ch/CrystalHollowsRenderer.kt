@@ -30,6 +30,10 @@ object CrystalHollowsRenderer {
     @Volatile var lastMapHudBounds: IntArray? = null
         private set
 
+    // Cache des rectangles fusionnes pour les chunks Mithril scannes (evite ~380 fill()/frame)
+    private var cachedChunkRectCount = -1
+    private var cachedChunkRects: List<IntArray> = emptyList()
+
     fun registerEvents() {
         LevelRenderEvents.START_MAIN.register { _ ->
             renderWaypoints3D(Minecraft.getInstance())
@@ -51,7 +55,9 @@ object CrystalHollowsRenderer {
     fun resolveHudPosition(mc: Minecraft, boxW: Int, boxH: Int): Pair<Int, Int> {
         val screenW = mc.window.guiScaledWidth
         val screenH = mc.window.guiScaledHeight
-        val x = SkyKitConfig.data.chMapX.coerceIn(0, maxOf(0, screenW - boxW))
+        // chMapX == -1 : coin haut-droit par defaut (meme position relative -5, 5 que Skyblocker)
+        val rawX = if (SkyKitConfig.data.chMapX < 0) screenW - boxW - 5 else SkyKitConfig.data.chMapX
+        val x = rawX.coerceIn(0, maxOf(0, screenW - boxW))
         val y = SkyKitConfig.data.chMapY.coerceIn(0, maxOf(0, screenH - boxH))
         return x to y
     }
@@ -184,22 +190,11 @@ object CrystalHollowsRenderer {
         gui.fill(mapX, mapY + half, mapX + half, mapY + mapSize, 0x33D97706) // Goblin Holdout
         gui.fill(mapX + half, mapY + half, mapX + mapSize, mapY + mapSize, 0x333B82F6) // Precursor Remnants
 
-        // Overlay des chunks scannes dans les Mithril Deposits (pour guider le sweep Corleone)
+        // Overlay des chunks scannes dans les Mithril Deposits (fusionne horizontalement et mis en cache)
         if (cfg.chCorleoneFinder) {
-            for (key in CrystalHollowsManager.scannedMithrilChunkKeys()) {
-                val cx = ChunkPos.getX(key)
-                val cz = ChunkPos.getZ(key)
-                val px0 = mapX + (((cx * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
-                val pz0 = mapY + (((cz * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
-                val px1 = mapX + ((((cx + 1) * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
-                val pz1 = mapY + ((((cz + 1) * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
-                gui.fill(
-                    px0.coerceIn(mapX + half, mapX + mapSize),
-                    pz0.coerceIn(mapY, mapY + half),
-                    maxOf(px0 + 1, px1).coerceIn(mapX + half, mapX + mapSize),
-                    maxOf(pz0 + 1, pz1).coerceIn(mapY, mapY + half),
-                    0x5556F0C8
-                )
+            val rects = getMergedMithrilRects(mapX, mapY, mapSize, half)
+            for (r in rects) {
+                gui.fill(r[0], r[1], r[2], r[3], 0x5556F0C8)
             }
         }
 
@@ -313,5 +308,54 @@ object CrystalHollowsRenderer {
         }
 
         gui.pose().popMatrix()
+    }
+
+    private fun getMergedMithrilRects(mapX: Int, mapY: Int, mapSize: Int, half: Int): List<IntArray> {
+        val keys = CrystalHollowsManager.scannedMithrilChunkKeys()
+        val count = keys.size
+        if (count == 0) {
+            cachedChunkRectCount = 0
+            cachedChunkRects = emptyList()
+            return emptyList()
+        }
+        if (count == cachedChunkRectCount) return cachedChunkRects
+
+        val merged = ArrayList<IntArray>()
+        for (cz in ChGeometry.MITHRIL_CHUNK_MIN_Z..ChGeometry.MITHRIL_CHUNK_MAX_Z) {
+            val pz0 = (mapY + (((cz * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()).coerceIn(mapY, mapY + half)
+            val pz1 = maxOf(
+                pz0 + 1,
+                mapY + ((((cz + 1) * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
+            ).coerceIn(mapY, mapY + half)
+
+            var runStartCx = -1
+            var runEndCx = -1
+            for (cx in ChGeometry.MITHRIL_CHUNK_MIN_X..ChGeometry.MITHRIL_CHUNK_MAX_X) {
+                val present = keys.contains(ChunkPos.pack(cx, cz))
+                if (present) {
+                    if (runStartCx < 0) runStartCx = cx
+                    runEndCx = cx
+                } else if (runStartCx >= 0) {
+                    val px0 = (mapX + (((runStartCx * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()).coerceIn(mapX + half, mapX + mapSize)
+                    val px1 = maxOf(
+                        px0 + 1,
+                        mapX + ((((runEndCx + 1) * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
+                    ).coerceIn(mapX + half, mapX + mapSize)
+                    merged.add(intArrayOf(px0, pz0, px1, pz1))
+                    runStartCx = -1
+                }
+            }
+            if (runStartCx >= 0) {
+                val px0 = (mapX + (((runStartCx * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()).coerceIn(mapX + half, mapX + mapSize)
+                val px1 = maxOf(
+                    px0 + 1,
+                    mapX + ((((runEndCx + 1) * 16 - ChGeometry.MIN_COORD).toFloat() / ChGeometry.MAP_SPAN) * mapSize).roundToInt()
+                ).coerceIn(mapX + half, mapX + mapSize)
+                merged.add(intArrayOf(px0, pz0, px1, pz1))
+            }
+        }
+        cachedChunkRectCount = count
+        cachedChunkRects = merged
+        return merged
     }
 }

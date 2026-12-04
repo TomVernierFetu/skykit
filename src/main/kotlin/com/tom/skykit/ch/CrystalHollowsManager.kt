@@ -17,11 +17,13 @@ import net.minecraft.world.InteractionResult
 import net.minecraft.world.item.DyeColor
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.level.chunk.LevelChunk
 import net.minecraft.world.level.chunk.status.ChunkStatus
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.function.Predicate
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -49,7 +51,25 @@ object CrystalHollowsManager {
     private val waypoints = ConcurrentHashMap<String, ChWaypoint>()
     private val scannedMithrilChunks = ConcurrentHashMap.newKeySet<Long>()
     private val scannedChunks = ConcurrentHashMap.newKeySet<Long>()
+    private val queuedChunkKeys = HashSet<Long>()
     private val chunkQueue = ArrayDeque<Long>()
+
+    // Predicats pre-alloues pour eviter toute allocation lors du scan palette maybeHas()
+    private val magentaGlassBlock by lazy { Blocks.STAINED_GLASS.magenta() }
+    private val magentaPaneBlock by lazy { Blocks.STAINED_GLASS_PANE.magenta() }
+    private val grayTerracottaBlock by lazy { Blocks.DYED_TERRACOTTA.pick(DyeColor.GRAY) }
+    private val grottoOnlyPredicate by lazy {
+        Predicate<BlockState> { s -> s.`is`(magentaGlassBlock) || s.`is`(magentaPaneBlock) }
+    }
+    private val mithrilOrGrottoPredicate by lazy {
+        Predicate<BlockState> { s ->
+            s.`is`(magentaGlassBlock) || s.`is`(magentaPaneBlock) ||
+                s.`is`(Blocks.GOLD_BLOCK) || s.`is`(Blocks.POLISHED_GRANITE) || s.`is`(grayTerracottaBlock)
+        }
+    }
+    private val corleoneRoomBlockPredicate by lazy {
+        Predicate<BlockState> { s -> s.`is`(Blocks.POLISHED_GRANITE) || s.`is`(grayTerracottaBlock) }
+    }
 
     @Volatile var inCrystalHollows: Boolean = false
         private set
@@ -117,6 +137,7 @@ object CrystalHollowsManager {
         outsideChTicks = 60
         resetCompassCapture(clearFirstRay = true)
         chunkQueue.clear()
+        queuedChunkKeys.clear()
     }
 
     fun clearAllWaypoints() {
@@ -124,6 +145,7 @@ object CrystalHollowsManager {
         scannedMithrilChunks.clear()
         scannedChunks.clear()
         chunkQueue.clear()
+        queuedChunkKeys.clear()
         focusedWaypointId = null
         sweepTarget = null
         corleoneStatus = CorleoneStatus(null, null, 0L, 0, 0)
@@ -296,16 +318,15 @@ object CrystalHollowsManager {
     private fun enqueueChunk(cx: Int, cz: Int) {
         if (cx !in 12..52 || cz !in 12..52) return
         val key = ChunkPos.pack(cx, cz)
-        if (scannedChunks.contains(key)) return
-        if (!chunkQueue.contains(key)) {
-            chunkQueue.addLast(key)
-        }
+        if (scannedChunks.contains(key) || !queuedChunkKeys.add(key)) return
+        chunkQueue.addLast(key)
     }
 
     private fun processChunkQueue(mc: Minecraft, level: net.minecraft.client.multiplayer.ClientLevel) {
         var processed = 0
         while (processed < CHUNK_SCANS_PER_TICK && chunkQueue.isNotEmpty()) {
             val key = chunkQueue.removeFirst()
+            queuedChunkKeys.remove(key)
             if (scannedChunks.contains(key)) continue
             val cx = ChunkPos.getX(key)
             val cz = ChunkPos.getZ(key)
@@ -338,30 +359,17 @@ object CrystalHollowsManager {
         var jasperCount = 0
         var sumJasperX = 0L; var sumJasperY = 0L; var sumJasperZ = 0L
 
-        val magentaGlassBlock = Blocks.STAINED_GLASS.magenta()
-        val magentaPaneBlock = Blocks.STAINED_GLASS_PANE.magenta()
-        val grayTerracottaBlock = Blocks.DYED_TERRACOTTA.pick(DyeColor.GRAY)
-
         val sections = chunk.sections
         val minY = chunk.minY
+        val paletteFilter = if (inMithrilZone) mithrilOrGrottoPredicate else grottoOnlyPredicate
         for (secIdx in sections.indices) {
             val secY = minY + (secIdx shl 4)
             if (secY + 15 < 31 || secY > 188) continue
             val section = sections[secIdx]
             if (section.hasOnlyAir()) continue
+            if (!section.maybeHas(paletteFilter)) continue
 
-            val hasInteresting = section.maybeHas { state ->
-                state.`is`(magentaGlassBlock) ||
-                    state.`is`(magentaPaneBlock) ||
-                    (inMithrilZone && (
-                        state.`is`(Blocks.GOLD_BLOCK) ||
-                            state.`is`(Blocks.POLISHED_GRANITE) ||
-                            state.`is`(grayTerracottaBlock)
-                        ))
-            }
-            if (!hasInteresting) continue
-
-            val wantWaterToo = inMithrilZone && section.maybeHas { it.`is`(Blocks.POLISHED_GRANITE) || it.`is`(grayTerracottaBlock) }
+            val wantWaterToo = inMithrilZone && section.maybeHas(corleoneRoomBlockPredicate)
             for (ly in 0..15) {
                 val wy = secY + ly
                 if (wy !in 31..188) continue
@@ -439,7 +447,22 @@ object CrystalHollowsManager {
         var suspectBestDistSq = Double.MAX_VALUE
 
         for (entity in level.entitiesForRendering()) {
-            val rawName = entity.customName?.string ?: entity.name.string
+            val rawName = (entity.customName ?: entity.name).string
+            if (rawName.isEmpty()) continue
+            // Pre-filtre rapide avant regex pour eviter les allocations sur blocs/fleches/xp
+            if (!rawName.contains("Corleone", ignoreCase = true) &&
+                !rawName.contains("Treasurite", ignoreCase = true) &&
+                !rawName.contains("Wendy", ignoreCase = true) &&
+                !rawName.contains("Sebastian", ignoreCase = true) &&
+                !rawName.contains("Viper", ignoreCase = true) &&
+                !rawName.contains("Guardian", ignoreCase = true) &&
+                !rawName.contains("Odawa", ignoreCase = true) &&
+                !rawName.contains("Yolkar", ignoreCase = true) &&
+                !rawName.contains("Dragon", ignoreCase = true) &&
+                !rawName.contains("Bal", ignoreCase = false)
+            ) {
+                continue
+            }
             val clean = TextUtils.clean(rawName).trim()
             if (clean.isEmpty()) continue
 

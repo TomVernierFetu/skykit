@@ -38,8 +38,8 @@ class HudEditScreen(
         )
         addRenderableWidget(
             Button.builder(Component.literal("Reset CH Map")) {
-                SkyKitConfig.data.chMapX = 6
-                SkyKitConfig.data.chMapY = 6
+                SkyKitConfig.data.chMapX = -1
+                SkyKitConfig.data.chMapY = 5
                 SkyKitConfig.save()
             }.bounds(width / 2 - 58, y, 108, 20).build()
         )

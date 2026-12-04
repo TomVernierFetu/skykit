@@ -635,6 +635,8 @@ class SkyKitTests {
         assertTrue(v3.chShowMapHud)
         assertTrue(v3.chCorleoneFinder)
         assertEquals(1.0f, v3.chMapScale)
+        assertEquals(-1, v3.chMapX)
+        assertEquals(5, v3.chMapY)
         assertEquals(0.6f, v3.animSize)
     }
 }
