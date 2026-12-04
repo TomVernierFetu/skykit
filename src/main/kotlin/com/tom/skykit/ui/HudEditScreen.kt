@@ -2,6 +2,7 @@ package com.tom.skykit.ui
 
 import com.tom.skykit.RecipeTracker
 import com.tom.skykit.SkyKitConfig
+import com.tom.skykit.ch.CrystalHollowsRenderer
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
@@ -10,30 +11,41 @@ import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
 import kotlin.math.roundToInt
 
-// Editeur de position glisser-deposer pour le HUD de recette epinglee
+// Editeur de position glisser-deposer pour les HUD SkyKit (Recettes + Carte Crystal Hollows)
 class HudEditScreen(
     private val parent: Screen?,
     private val recipes: RecipeTracker
 ) : Screen(Component.literal("SkyKit HUD Editor")) {
 
-    private var dragging = false
+    private enum class DragTarget { NONE, RECIPES, CH_MAP }
+
+    private var dragTarget = DragTarget.NONE
     private var dragOffsetX = 0
     private var dragOffsetY = 0
-    private var curBox = intArrayOf(8, 8, 160, 60)
+    private var recipeBox = intArrayOf(8, 8, 160, 60)
+    private var chBox = intArrayOf(6, 6, 216, 122)
 
     override fun isPauseScreen(): Boolean = false
 
     override fun init() {
+        val y = height - 30
         addRenderableWidget(
-            Button.builder(Component.literal("Reset Inventory Left")) {
+            Button.builder(Component.literal("Reset Recipe HUD")) {
                 SkyKitConfig.data.recipeHudX = -1
                 SkyKitConfig.data.recipeHudY = 8
                 SkyKitConfig.save()
-            }.bounds(width / 2 - 122, height - 30, 126, 20).build()
+            }.bounds(width / 2 - 178, y, 114, 20).build()
+        )
+        addRenderableWidget(
+            Button.builder(Component.literal("Reset CH Map")) {
+                SkyKitConfig.data.chMapX = 6
+                SkyKitConfig.data.chMapY = 6
+                SkyKitConfig.save()
+            }.bounds(width / 2 - 58, y, 108, 20).build()
         )
         addRenderableWidget(
             Button.builder(CommonComponents.GUI_DONE) { onClose() }
-                .bounds(width / 2 + 8, height - 30, 108, 20)
+                .bounds(width / 2 + 56, y, 114, 20)
                 .build()
         )
     }
@@ -41,7 +53,7 @@ class HudEditScreen(
     override fun extractRenderState(graphics: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
         graphics.fill(0, 0, width, height, 0x55080A10)
 
-        // Repere visuel de la fenetre inventaire vanilla (176x166) pour placer le HUD proprement a gauche
+        // Repere visuel de la fenetre inventaire vanilla (176x166) pour placer le HUD Recettes
         val invW = 176
         val invH = 166
         val invX = (width - invW) / 2
@@ -50,21 +62,30 @@ class HudEditScreen(
         graphics.outline(invX, invY, invW, invH, 0x668899B8)
         graphics.centeredText(font, "§7Inventory (Preview)", width / 2, invY + invH / 2 - 4, 0x88CCCCCC.toInt())
 
-        graphics.centeredText(font, "§bDrag the Recipe HUD box anywhere (or click Reset Inventory Left)", width / 2, height - 48, 0xFFFFFFFF.toInt())
+        graphics.centeredText(font, "§bGlisse-dépose les boîtes HUD Recettes et Carte CH", width / 2, height - 48, 0xFFFFFFFF.toInt())
 
+        // 1. HUD Recettes
         val lines = recipes.buildHudPreviewLines(minecraft)
         val (boxW, boxH) = recipes.measureHudBox(minecraft, lines)
         val (hx, hy) = recipes.resolveHudPosition(minecraft, boxW, boxH)
-        curBox = intArrayOf(hx, hy, boxW, boxH)
-
+        recipeBox = intArrayOf(hx, hy, boxW, boxH)
         recipes.drawHudBox(graphics, minecraft, lines, hx, hy, boxW, boxH)
 
-        val hover = mouseX in hx until (hx + boxW) && mouseY in hy until (hy + boxH)
-        val borderColor = if (dragging) 0xFF66EE99.toInt() else if (hover) 0xFF00DCF5.toInt() else 0x88FFFFFF.toInt()
-        graphics.outline(hx - 1, hy - 1, boxW + 2, boxH + 2, borderColor)
+        val hoverRec = mouseX in hx until (hx + boxW) && mouseY in hy until (hy + boxH)
+        val recBorder = if (dragTarget == DragTarget.RECIPES) 0xFF66EE99.toInt() else if (hoverRec) 0xFF00DCF5.toInt() else 0x88FFFFFF.toInt()
+        graphics.outline(hx - 1, hy - 1, boxW + 2, boxH + 2, recBorder)
+        graphics.text(font, "§7Recettes ($hx, $hy)", hx, (hy + boxH + 4).coerceAtMost(height - 58), 0xFFD0D8E8.toInt())
 
-        val coordTag = "§7($hx, $hy)"
-        graphics.text(font, coordTag, hx, (hy + boxH + 4).coerceAtMost(height - 58), 0xFFD0D8E8.toInt())
+        // 2. Carte Crystal Hollows
+        val (cw, ch) = CrystalHollowsRenderer.measureHudBox()
+        val (cx, cy) = CrystalHollowsRenderer.resolveHudPosition(minecraft, cw, ch)
+        chBox = intArrayOf(cx, cy, cw, ch)
+        CrystalHollowsRenderer.drawMapHud(graphics, minecraft, cx, cy, previewMode = true)
+
+        val hoverCh = mouseX in cx until (cx + cw) && mouseY in cy until (cy + ch)
+        val chBorder = if (dragTarget == DragTarget.CH_MAP) 0xFF66EE99.toInt() else if (hoverCh) 0xFF00DCF5.toInt() else 0x8838D4B8.toInt()
+        graphics.outline(cx - 1, cy - 1, cw + 2, ch + 2, chBorder)
+        graphics.text(font, "§3Carte CH ($cx, $cy)", cx, (cy + ch + 4).coerceAtMost(height - 58), 0xFFD0D8E8.toInt())
 
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
     }
@@ -73,29 +94,44 @@ class HudEditScreen(
         if (super.mouseClicked(event, doubleClick)) return true
         val mx = event.x().roundToInt()
         val my = event.y().roundToInt()
-        if (mx in curBox[0] until (curBox[0] + curBox[2]) && my in curBox[1] until (curBox[1] + curBox[3])) {
-            dragging = true
-            dragOffsetX = mx - curBox[0]
-            dragOffsetY = my - curBox[1]
+        if (mx in chBox[0] until (chBox[0] + chBox[2]) && my in chBox[1] until (chBox[1] + chBox[3])) {
+            dragTarget = DragTarget.CH_MAP
+            dragOffsetX = mx - chBox[0]
+            dragOffsetY = my - chBox[1]
+            return true
+        }
+        if (mx in recipeBox[0] until (recipeBox[0] + recipeBox[2]) && my in recipeBox[1] until (recipeBox[1] + recipeBox[3])) {
+            dragTarget = DragTarget.RECIPES
+            dragOffsetX = mx - recipeBox[0]
+            dragOffsetY = my - recipeBox[1]
             return true
         }
         return false
     }
 
     override fun mouseDragged(event: MouseButtonEvent, dx: Double, dy: Double): Boolean {
-        if (dragging) {
-            val maxX = maxOf(0, width - curBox[2])
-            val maxY = maxOf(0, height - curBox[3])
-            SkyKitConfig.data.recipeHudX = (event.x().roundToInt() - dragOffsetX).coerceIn(0, maxX)
-            SkyKitConfig.data.recipeHudY = (event.y().roundToInt() - dragOffsetY).coerceIn(0, maxY)
-            return true
+        return when (dragTarget) {
+            DragTarget.RECIPES -> {
+                val maxX = maxOf(0, width - recipeBox[2])
+                val maxY = maxOf(0, height - recipeBox[3])
+                SkyKitConfig.data.recipeHudX = (event.x().roundToInt() - dragOffsetX).coerceIn(0, maxX)
+                SkyKitConfig.data.recipeHudY = (event.y().roundToInt() - dragOffsetY).coerceIn(0, maxY)
+                true
+            }
+            DragTarget.CH_MAP -> {
+                val maxX = maxOf(0, width - chBox[2])
+                val maxY = maxOf(0, height - chBox[3])
+                SkyKitConfig.data.chMapX = (event.x().roundToInt() - dragOffsetX).coerceIn(0, maxX)
+                SkyKitConfig.data.chMapY = (event.y().roundToInt() - dragOffsetY).coerceIn(0, maxY)
+                true
+            }
+            DragTarget.NONE -> super.mouseDragged(event, dx, dy)
         }
-        return super.mouseDragged(event, dx, dy)
     }
 
     override fun mouseReleased(event: MouseButtonEvent): Boolean {
-        if (dragging) {
-            dragging = false
+        if (dragTarget != DragTarget.NONE) {
+            dragTarget = DragTarget.NONE
             SkyKitConfig.save()
             return true
         }

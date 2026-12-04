@@ -8,6 +8,8 @@ import com.tom.skykit.SkyKitMod
 import com.tom.skykit.SkyKitScreens
 import com.tom.skykit.StateCollector
 import com.tom.skykit.StorageTracker
+import com.tom.skykit.ch.ChLocationType
+import com.tom.skykit.ch.CrystalHollowsManager
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
@@ -88,6 +90,24 @@ class SkyKitPhoneScreen(
                 accent = 0xFFFFD155.toInt(),
                 onLaunch = {
                     minecraft.gui.setScreen(SkyKitScreens.createRecipesScreen(this))
+                }
+            ),
+            PhoneApp(
+                id = "crystal_hollows",
+                label = "Crystal Hollows",
+                subProvider = {
+                    val wps = CrystalHollowsManager.activeWaypoints().size
+                    val pct = CrystalHollowsManager.mithrilScanPercent()
+                    "$wps lieux • NE $pct%"
+                },
+                alertProvider = {
+                    val corl = CrystalHollowsManager.activeWaypoints().firstOrNull { it.type == ChLocationType.CORLEONE }
+                    if (corl != null) "§c★ Corleone!" else null
+                },
+                icon = ItemStack(Items.COMPASS),
+                accent = 0xFF38D4B8.toInt(),
+                onLaunch = {
+                    minecraft.gui.setScreen(SkyKitScreens.createCrystalHollowsScreen(this))
                 }
             ),
             PhoneApp(

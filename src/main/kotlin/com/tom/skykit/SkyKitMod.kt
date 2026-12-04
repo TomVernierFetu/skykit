@@ -5,6 +5,9 @@ import com.mojang.brigadier.arguments.FloatArgumentType
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.tom.skykit.ch.ChLocationType
+import com.tom.skykit.ch.CrystalHollowsManager
+import com.tom.skykit.ch.CrystalHollowsRenderer
 import com.tom.skykit.qol.CrystalHollowsChestHelper
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
@@ -30,7 +33,7 @@ import net.minecraft.world.InteractionResult
 import kotlin.math.roundToInt
 
 object SkyKitMod : ClientModInitializer {
-    private enum class PendingScreen { NONE, PHONE, CONFIG, QOL_CONFIG, ANIM_CONFIG, STORAGE, RECIPES, HUD_EDIT }
+    private enum class PendingScreen { NONE, PHONE, CONFIG, QOL_CONFIG, ANIM_CONFIG, CH_CONFIG, CRYSTAL_HOLLOWS, STORAGE, RECIPES, HUD_EDIT }
 
     private var pendingScreen = PendingScreen.NONE
     private var pendingRecipeQuery = ""
@@ -57,6 +60,8 @@ object SkyKitMod : ClientModInitializer {
 
         runCatching { islandChests.loadExisting() }
         islandChests.registerEvents()
+        CrystalHollowsManager.registerEvents()
+        CrystalHollowsRenderer.registerEvents()
         runCatching { storages.loadExisting() }
         runCatching { recipes.loadPinned() }
         recipes.registerHud()
@@ -112,6 +117,14 @@ object SkyKitMod : ClientModInitializer {
                     pendingScreen = PendingScreen.NONE
                     mc.gui.setScreen(SkyKitScreens.createConfigScreen(null, initialCategoryId = "animations"))
                 }
+                PendingScreen.CH_CONFIG -> {
+                    pendingScreen = PendingScreen.NONE
+                    mc.gui.setScreen(SkyKitScreens.createConfigScreen(null, initialCategoryId = "crystal_hollows"))
+                }
+                PendingScreen.CRYSTAL_HOLLOWS -> {
+                    pendingScreen = PendingScreen.NONE
+                    mc.gui.setScreen(SkyKitScreens.createCrystalHollowsScreen(null))
+                }
                 PendingScreen.STORAGE -> {
                     pendingScreen = PendingScreen.NONE
                     SkyKitScreens.createStorageScreen(null)?.let { mc.gui.setScreen(it) }
@@ -132,6 +145,7 @@ object SkyKitMod : ClientModInitializer {
             islandChests.onTick(mc)
             storages.onTick(mc)
             recipes.tickProgress(mc)
+            CrystalHollowsManager.onTick(mc, collector)
             CrystalHollowsChestHelper.onClientTick(mc)
         }
 
@@ -144,6 +158,7 @@ object SkyKitMod : ClientModInitializer {
         ClientReceiveMessageEvents.GAME.register { message, overlay ->
             if (!overlay) {
                 chatTracker.onGameMessage(message.string, false)
+                CrystalHollowsManager.onChatMessage(message.string)
             }
         }
 
@@ -202,6 +217,7 @@ object SkyKitMod : ClientModInitializer {
 
         ClientPlayConnectionEvents.JOIN.register { _, _, mc ->
             collector.onWorldJoin()
+            CrystalHollowsManager.onWorldJoin()
             CrystalHollowsChestHelper.onWorldJoin()
             SkyBlockInfoService.refreshMayorIfNeeded()
             SkyBlockPriceService.refreshIfNeeded()
@@ -236,6 +252,93 @@ object SkyKitMod : ClientModInitializer {
                     pendingScreen = PendingScreen.HUD_EDIT
                     1
                 })
+                .then(
+                    ClientCommands.literal("ch")
+                        .executes {
+                            pendingScreen = PendingScreen.CRYSTAL_HOLLOWS
+                            1
+                        }
+                        .then(ClientCommands.literal("config").executes {
+                            pendingScreen = PendingScreen.CH_CONFIG
+                            1
+                        })
+                        .then(ClientCommands.literal("list").executes { ctx ->
+                            val wps = CrystalHollowsManager.activeWaypoints()
+                            val pct = CrystalHollowsManager.mithrilScanPercent()
+                            if (wps.isEmpty()) {
+                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §7Aucun lieu CH détecté (Mithril NE: §e$pct%§7)."))
+                            } else {
+                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §fLieux CH détectés (Mithril NE: §e$pct%§f) :"))
+                                for (wp in wps) {
+                                    ctx.source.sendFeedback(Component.literal("  §7[${wp.type.shortCode}] §f${wp.type.displayName} → §e${wp.x}, ${wp.y}, ${wp.z} §7(${wp.source})"))
+                                }
+                            }
+                            1
+                        })
+                        .then(ClientCommands.literal("clear").executes { ctx ->
+                            CrystalHollowsManager.clearAllWaypoints()
+                            ctx.source.sendFeedback(Component.literal("§b[SkyKit] §eLieux Crystal Hollows réinitialisés."))
+                            1
+                        })
+                        .then(ClientCommands.literal("sweep").executes { ctx ->
+                            SkyKitConfig.data.chGuideMithrilSweep = !SkyKitConfig.data.chGuideMithrilSweep
+                            SkyKitConfig.save()
+                            ctx.source.sendFeedback(
+                                Component.literal("§b[SkyKit] §fGuide Sweep Mithril Deposits : ${if (SkyKitConfig.data.chGuideMithrilSweep) "§aActivé" else "§cDésactivé"}")
+                            )
+                            1
+                        })
+                        .then(
+                            ClientCommands.literal("share")
+                                .then(
+                                    ClientCommands.argument("id", StringArgumentType.word())
+                                        .executes { ctx ->
+                                            val id = StringArgumentType.getString(ctx, "id")
+                                            val wp = CrystalHollowsManager.activeWaypoints().firstOrNull { it.id.equals(id, ignoreCase = true) }
+                                            if (wp != null) {
+                                                CrystalHollowsManager.sendShareInChat(ctx.source.client, wp)
+                                            } else {
+                                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §cWaypoint introuvable: $id"))
+                                            }
+                                            1
+                                        }
+                                )
+                        )
+                )
+                .then(
+                    ClientCommands.literal("corleone")
+                        .executes { ctx ->
+                            val wps = CrystalHollowsManager.activeWaypoints()
+                            val wp = wps.firstOrNull { it.type == ChLocationType.CORLEONE }
+                                ?: wps.firstOrNull { it.type == ChLocationType.CORLEONE_SUSPECT }
+                            if (wp == null) {
+                                val pct = CrystalHollowsManager.mithrilScanPercent()
+                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §cCorleone pas encore trouvé §7(Mithril NE scanné: §e$pct%§7)."))
+                            } else {
+                                val rem = CrystalHollowsManager.estimateCorleoneRespawnRemainingSec()
+                                val extra = if (rem != null) " §e(Respawn ~${rem}s)" else ""
+                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §c★ ${wp.type.displayName} → §e${wp.x}, ${wp.y}, ${wp.z}$extra"))
+                            }
+                            1
+                        }
+                        .then(ClientCommands.literal("share").executes { ctx ->
+                            val wp = CrystalHollowsManager.activeWaypoints().firstOrNull { it.type == ChLocationType.CORLEONE }
+                            if (wp != null) {
+                                CrystalHollowsManager.sendShareInChat(ctx.source.client, wp)
+                            } else {
+                                ctx.source.sendFeedback(Component.literal("§b[SkyKit] §cCorleone pas encore trouvé sur ce serveur."))
+                            }
+                            1
+                        })
+                        .then(ClientCommands.literal("sweep").executes { ctx ->
+                            SkyKitConfig.data.chGuideMithrilSweep = !SkyKitConfig.data.chGuideMithrilSweep
+                            SkyKitConfig.save()
+                            ctx.source.sendFeedback(
+                                Component.literal("§b[SkyKit] §fGuide Sweep Mithril Deposits : ${if (SkyKitConfig.data.chGuideMithrilSweep) "§aActivé" else "§cDésactivé"}")
+                            )
+                            1
+                        })
+                )
                 .then(ClientCommands.literal("storage").executes {
                     pendingScreen = PendingScreen.STORAGE
                     1

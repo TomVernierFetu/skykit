@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 data class SkyKitConfigData(
-    var schemaVersion: Int = 2,
+    var schemaVersion: Int = 3,
     // Modules Tracker & Storage
     var trackerEnabled: Boolean = true,
     var pollIntervalSeconds: Int = 2,
@@ -37,6 +37,19 @@ data class SkyKitConfigData(
     var leftClickEtherwarp: Boolean = true,
     var etherwarpRequireSneak: Boolean = true,
     var skipFrontPerspective: Boolean = true,
+    // Module Crystal Hollows & Corleone (remplacement Skyblocker)
+    var chEnabled: Boolean = true,
+    var chShowMapHud: Boolean = true,
+    var chShowChecklist: Boolean = true,
+    var chShowWaypoints3D: Boolean = true,
+    var chCorleoneFinder: Boolean = true,
+    var chCorleoneAlertSound: Boolean = true,
+    var chGuideMithrilSweep: Boolean = true,
+    var chWishingCompassSolver: Boolean = true,
+    var chParseChatCoords: Boolean = true,
+    var chMapScale: Float = 1.0f,
+    var chMapX: Int = 6,
+    var chMapY: Int = 6,
     // Module Animations
     var animEnabled: Boolean = true,
     var animSize: Float = 0.5f,
@@ -102,8 +115,9 @@ object SkyKitConfig {
     internal fun sanitize(loaded: SkyKitConfigData): SkyKitConfigData {
         val channel: String? = loaded.updateChannel
         val isLegacyV1 = loaded.schemaVersion < 2
+        val isLegacyV2 = loaded.schemaVersion < 3
         return SkyKitConfigData(
-            schemaVersion = 2,
+            schemaVersion = 3,
             trackerEnabled = loaded.trackerEnabled,
             pollIntervalSeconds = loaded.pollIntervalSeconds.coerceIn(1, 10),
             trackInventory = loaded.trackInventory,
@@ -130,6 +144,18 @@ object SkyKitConfig {
             leftClickEtherwarp = loaded.leftClickEtherwarp,
             etherwarpRequireSneak = loaded.etherwarpRequireSneak,
             skipFrontPerspective = loaded.skipFrontPerspective,
+            chEnabled = if (isLegacyV2) true else loaded.chEnabled,
+            chShowMapHud = if (isLegacyV2) true else loaded.chShowMapHud,
+            chShowChecklist = if (isLegacyV2) true else loaded.chShowChecklist,
+            chShowWaypoints3D = if (isLegacyV2) true else loaded.chShowWaypoints3D,
+            chCorleoneFinder = if (isLegacyV2) true else loaded.chCorleoneFinder,
+            chCorleoneAlertSound = if (isLegacyV2) true else loaded.chCorleoneAlertSound,
+            chGuideMithrilSweep = if (isLegacyV2) true else loaded.chGuideMithrilSweep,
+            chWishingCompassSolver = if (isLegacyV2) true else loaded.chWishingCompassSolver,
+            chParseChatCoords = if (isLegacyV2) true else loaded.chParseChatCoords,
+            chMapScale = if (isLegacyV2 || !loaded.chMapScale.isFinite()) 1.0f else loaded.chMapScale.coerceIn(0.65f, 1.8f),
+            chMapX = if (isLegacyV2) 6 else loaded.chMapX.coerceIn(0, 4096),
+            chMapY = if (isLegacyV2) 6 else loaded.chMapY.coerceIn(0, 4096),
             animEnabled = loaded.animEnabled,
             animSize = if (loaded.animSize.isFinite()) loaded.animSize.coerceIn(0.1f, 3.0f) else 0.5f,
             animX = if (loaded.animX.isFinite()) loaded.animX.coerceIn(-2.5f, 2.5f) else 0.0f,

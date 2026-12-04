@@ -2,6 +2,12 @@ package com.tom.skykit
 
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import com.tom.skykit.ch.ChChatParser
+import com.tom.skykit.ch.ChGeometry
+import com.tom.skykit.ch.ChLocationType
+import com.tom.skykit.ch.ChZone
+import com.tom.skykit.ch.CompassSolveResult
+import com.tom.skykit.ch.WishingCompassTriangulator
 import com.tom.skykit.ui.RecipesScreen
 import java.nio.file.Files
 import kotlin.test.Test
@@ -432,12 +438,13 @@ class SkyKitTests {
         assertFalse(storages.isContainerItemHighlighted("Coal", "COAL", hlTarget))
 
         val migrated = SkyKitConfig.parse("""{"schemaVersion":1,"trackerEnabled":true}""")!!
-        assertEquals(2, migrated.schemaVersion)
+        assertEquals(3, migrated.schemaVersion)
         assertTrue(migrated.highlightStorageSlots)
         assertTrue(migrated.highlightStorageOverview)
         assertTrue(migrated.notifyCraftReady)
         assertTrue(migrated.notifyUpdatesInChat)
         assertTrue(migrated.notifyRepoRefreshInChat)
+        assertTrue(migrated.chEnabled)
 
         val lbinParsed = SkyBlockPriceService.parseLbinJson("""{"MITHRIL_DRILL_2":19000000.0,"TITANIUM_DRILL_4":450000000.0}""")!!
         assertEquals(19_000_000.0, lbinParsed["MITHRIL_DRILL_2"])
@@ -560,5 +567,74 @@ class SkyKitTests {
         assertEquals(fullSb, recipes3.findExternalItemsDir(mockGame))
 
         writer3.shutdown()
+    }
+
+    @Test
+    fun `Crystal Hollows zones, Wishing Compass triangulation, chat parser and v3 config migration work cleanly`() {
+        assertEquals(ChZone.CRYSTAL_NUCLEUS, ChGeometry.zoneAt(512.0, 110.0, 512.0))
+        assertEquals(ChZone.JUNGLE, ChGeometry.zoneAt(350.0, 100.0, 350.0))
+        assertEquals(ChZone.MITHRIL_DEPOSITS, ChGeometry.zoneAt(650.0, 100.0, 350.0))
+        assertEquals(ChZone.GOBLIN_HOLDOUT, ChGeometry.zoneAt(350.0, 100.0, 650.0))
+        assertEquals(ChZone.PRECURSOR_REMNANTS, ChGeometry.zoneAt(650.0, 100.0, 650.0))
+        assertEquals(ChZone.MAGMA_FIELDS, ChGeometry.zoneAt(650.0, 55.0, 350.0))
+
+        assertTrue(ChGeometry.isMithrilChunk(40, 20))
+        assertFalse(ChGeometry.isMithrilChunk(32, 32)) // Centre Crystal Nucleus
+
+        // Triangulation vers Mines of Divan (680, 96, 360) depuis deux positions en Mithril Deposits
+        val r1 = WishingCompassTriangulator.fitRay(
+            580.0, 100.0, 260.0,
+            listOf(doubleArrayOf(582.0, 99.92, 262.0), doubleArrayOf(584.0, 99.84, 264.0)),
+            ChZone.MITHRIL_DEPOSITS,
+            1000L
+        )!!
+        val r2 = WishingCompassTriangulator.fitRay(
+            680.0, 100.0, 260.0,
+            listOf(doubleArrayOf(680.0, 99.92, 262.0), doubleArrayOf(680.0, 99.84, 264.0)),
+            ChZone.MITHRIL_DEPOSITS,
+            2000L
+        )!!
+        val solved = WishingCompassTriangulator.solve(r1, r2)
+        assertTrue(solved is CompassSolveResult.Solved)
+        assertEquals(680, solved.x)
+        assertEquals(360, solved.z)
+        assertEquals(ChLocationType.MINES_OF_DIVAN, solved.type)
+        assertFalse(solved.isNucleus)
+
+        // Trop proche (< 12 blocs) -> demande de se decaler
+        val tooClose = WishingCompassTriangulator.fitRay(
+            583.0, 100.0, 260.0,
+            listOf(doubleArrayOf(583.0, 100.0, 262.0), doubleArrayOf(583.0, 100.0, 264.0)),
+            ChZone.MITHRIL_DEPOSITS,
+            2500L
+        )!!
+        assertTrue(WishingCompassTriangulator.solve(r1, tooClose) is CompassSolveResult.NeedMove)
+
+        // Chat parser
+        val c1 = ChChatParser.parseMessage("§a[MVP+] Player: Corleone x: 642, y: 95, z: 318")
+        assertNotNull(c1)
+        assertEquals(ChLocationType.CORLEONE, c1.type)
+        assertEquals(642, c1.x)
+        assertEquals(95, c1.y)
+        assertEquals(318, c1.z)
+
+        val c2 = ChChatParser.parseMessage("grotto 310 75 720")
+        assertNotNull(c2)
+        assertEquals(ChLocationType.FAIRY_GROTTO, c2.type)
+
+        assertNull(ChChatParser.parseMessage("[SkyKit] Corleone: 642 95 318"))
+        assertNull(ChChatParser.parseMessage("Corleone 10 95 999"))
+
+        // Migration config v2 -> v3 : active les options Crystal Hollows proprement
+        val cfgDir = Files.createTempDirectory("skykit-v3-migrate")
+        val cfgPath = cfgDir.resolve("config.json")
+        Files.writeString(cfgPath, """{"schemaVersion":2,"trackerEnabled":true,"animSize":0.6}""")
+        val v3 = SkyKitConfig.loadFromPath(cfgPath)
+        assertEquals(3, v3.schemaVersion)
+        assertTrue(v3.chEnabled)
+        assertTrue(v3.chShowMapHud)
+        assertTrue(v3.chCorleoneFinder)
+        assertEquals(1.0f, v3.chMapScale)
+        assertEquals(0.6f, v3.animSize)
     }
 }

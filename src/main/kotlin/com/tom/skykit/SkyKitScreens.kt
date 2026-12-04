@@ -3,6 +3,7 @@ package com.tom.skykit
 import com.tom.skykit.ui.ConfigCategory
 import com.tom.skykit.ui.ConfigNode
 import com.tom.skykit.ui.ConfigOption
+import com.tom.skykit.ui.CrystalHollowsScreen
 import com.tom.skykit.ui.HudEditScreen
 import com.tom.skykit.ui.IslandChestsScreen
 import com.tom.skykit.ui.ModConfigScreen
@@ -84,6 +85,9 @@ object SkyKitScreens {
         val recipes = recipesRef ?: return null
         return HudEditScreen(parent, recipes)
     }
+
+    fun createCrystalHollowsScreen(parent: Screen?): Screen =
+        CrystalHollowsScreen(parent)
 
     fun createConfigScreen(parent: Screen?, initialCategoryId: String? = null): Screen {
         val cfg = SkyKitConfig.data
@@ -337,6 +341,111 @@ object SkyKitScreens {
                                     description = "Require sneaking so Left Click only triggers Etherwarp intentionally.",
                                     getter = { cfg.etherwarpRequireSneak },
                                     setter = { cfg.etherwarpRequireSneak = it }
+                                )
+                            )
+                        )
+                    )
+                )
+            ),
+            ConfigCategory(
+                id = "crystal_hollows",
+                name = "Crystal Hollows",
+                nodes = listOf(
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Activer Module Crystal Hollows",
+                            description = "Carte CH, Finder Boss Corleone, Solver Wishing Compass et Waypoints 3D.",
+                            getter = { cfg.chEnabled },
+                            setter = { cfg.chEnabled = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Carte Crystal Hollows (HUD)",
+                            description = "Affiche la mini-carte des biomes, les chunks Mithril scannés et ta direction.",
+                            getter = { cfg.chShowMapHud },
+                            setter = { cfg.chShowMapHud = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Toggle(
+                            title = "Checklist à côté de la carte",
+                            description = "Affiche le statut de Corleone, le timer de respawn et la liste des lieux.",
+                            getter = { cfg.chShowChecklist },
+                            setter = { cfg.chShowChecklist = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.FloatSlider(
+                            title = "Taille Carte CH",
+                            description = "Facteur d'échelle de la carte Crystal Hollows.",
+                            min = 0.65f, max = 1.8f, step = 0.05f, defaultValue = 1.0f,
+                            getter = { cfg.chMapScale },
+                            setter = { cfg.chMapScale = it }
+                        )
+                    ),
+                    ConfigNode.Option(
+                        ConfigOption.Action(
+                            title = "Déplacer Carte CH",
+                            description = "Ouvre l'éditeur HUD pour glisser-déposer la carte Crystal Hollows.",
+                            buttonLabel = { "Éditer HUD" },
+                            onPress = {
+                                val mc = Minecraft.getInstance()
+                                createHudEditScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
+                            }
+                        )
+                    ),
+                    ConfigNode.Group(
+                        id = "corleone_finder",
+                        title = "Boss Corleone & Waypoints",
+                        defaultExpanded = true,
+                        children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Corleone Finder (Entités + Salle)",
+                                    description = "Détecte Boss Corleone, les mobs Treasurite et sa salle T-Dock dans les chunks.",
+                                    getter = { cfg.chCorleoneFinder },
+                                    setter = { cfg.chCorleoneFinder = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Alerte Sonore Corleone",
+                                    description = "Joue un son + bannière quand Corleone ou sa salle est repérée.",
+                                    getter = { cfg.chCorleoneAlertSound },
+                                    setter = { cfg.chCorleoneAlertSound = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Guide Sweep Mithril Deposits",
+                                    description = "Pointe vers les zones Mithril Deposits non scannées tant que Corleone n'est pas trouvé.",
+                                    getter = { cfg.chGuideMithrilSweep },
+                                    setter = { cfg.chGuideMithrilSweep = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Waypoints 3D en jeu",
+                                    description = "Affiche un faisceau et la distance vers les structures découvertes.",
+                                    getter = { cfg.chShowWaypoints3D },
+                                    setter = { cfg.chShowWaypoints3D = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Wishing Compass Solver (2 clics)",
+                                    description = "Triangule les temples et zones Crystal Hollows en 2 clics de boussole.",
+                                    getter = { cfg.chWishingCompassSolver },
+                                    setter = { cfg.chWishingCompassSolver = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Lire Coords du Chat",
+                                    description = "Ajoute automatiquement les coordonnées partagées dans le chat.",
+                                    getter = { cfg.chParseChatCoords },
+                                    setter = { cfg.chParseChatCoords = it }
                                 )
                             )
                         )
