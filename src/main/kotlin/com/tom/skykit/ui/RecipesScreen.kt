@@ -1,5 +1,6 @@
 package com.tom.skykit.ui
 
+import com.mojang.blaze3d.Blaze3D
 import com.tom.skykit.CraftNodeStatus
 import com.tom.skykit.CraftPlan
 import com.tom.skykit.CraftPlanNode
@@ -24,7 +25,7 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
-import net.minecraft.util.Util
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.text.NumberFormat
@@ -869,7 +870,7 @@ class RecipesScreen(
                     "https://hypixelskyblock.minecraft.wiki/w/" +
                         URLEncoder.encode(selected.displayName.replace(' ', '_'), StandardCharsets.UTF_8).replace("+", "_")
                     )
-                Util.getPlatform().openUri(url)
+                Blaze3D.openUri(URI.create(url))
                 return true
             }
             if (hit(hudBtnBounds)) {

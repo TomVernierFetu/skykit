@@ -1,5 +1,6 @@
 package com.tom.skykit.ui
 
+import com.mojang.blaze3d.Blaze3D
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractWidget
@@ -13,7 +14,7 @@ import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.CommonComponents
 import net.minecraft.network.chat.Component
-import net.minecraft.util.Util
+import java.net.URI
 import java.nio.file.Files
 import kotlin.math.max
 import kotlin.math.min
@@ -149,29 +150,29 @@ class ModMainScreen(
                 val cfgRoot = FabricLoader.getInstance().configDir
                 val target = cfgRoot.resolve(meta.configTarget)
                 val toOpen = if (Files.isDirectory(target)) target else cfgRoot
-                Util.getPlatform().openPath(toOpen)
+                Blaze3D.openPath(toOpen)
             }.width(HALF_BUTTON_WIDTH).build()
         )
         rowHelper.addChild(
             Button.builder(Component.literal("Open Logs")) {
-                Util.getPlatform().openPath(FabricLoader.getInstance().gameDir.resolve("logs"))
+                Blaze3D.openPath(FabricLoader.getInstance().gameDir.resolve("logs"))
             }.width(HALF_BUTTON_WIDTH).build()
         )
 
         rowHelper.addChild(
             Button.builder(Component.literal("Source Code")) {
-                Util.getPlatform().openUri(meta.repoUrl)
+                Blaze3D.openUri(URI.create(meta.repoUrl))
             }.width(HALF_BUTTON_WIDTH).build()
         )
         rowHelper.addChild(
             Button.builder(Component.literal("Releases")) {
-                Util.getPlatform().openUri("${meta.repoUrl}/releases")
+                Blaze3D.openUri(URI.create("${meta.repoUrl}/releases"))
             }.width(HALF_BUTTON_WIDTH).build()
         )
 
         rowHelper.addChild(
             Button.builder(Component.literal("Report Bug")) {
-                Util.getPlatform().openUri("${meta.repoUrl}/issues")
+                Blaze3D.openUri(URI.create("${meta.repoUrl}/issues"))
             }.width(HALF_BUTTON_WIDTH).build()
         )
         rowHelper.addChild(
@@ -324,7 +325,7 @@ class ModConfigScreen(
     override fun init() {
         addRenderableWidget(
             Button.builder(Component.literal("GitHub")) {
-                Util.getPlatform().openUri(meta.repoUrl)
+                Blaze3D.openUri(URI.create(meta.repoUrl))
             }.bounds(panelX + panelW - pad - 50, panelY + 5, 48, 16).build()
         )
 

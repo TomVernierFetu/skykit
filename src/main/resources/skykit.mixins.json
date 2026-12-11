@@ -15,6 +15,7 @@
     "ContainerScreenAccessor",
     "MinecraftAttackMixin",
     "ItemInHandRendererMixin",
+    "FirstPersonHandsAndItemsMixin",
     "LivingEntityMixin"
   ]
 }

@@ -6,6 +6,7 @@ import net.minecraft.core.component.DataComponents
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.component.ItemLore
+import net.minecraft.world.item.component.SwingAnimation
 import net.minecraft.world.scores.DisplaySlot
 
 object EtherwarpHelper {
@@ -44,7 +45,7 @@ object EtherwarpHelper {
         lastTriggerMs = now
 
         gameMode.useItem(player, InteractionHand.MAIN_HAND)
-        player.swing(InteractionHand.MAIN_HAND)
+        player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false)
         return true
     }
 

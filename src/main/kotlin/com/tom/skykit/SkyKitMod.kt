@@ -70,7 +70,7 @@ object SkyKitMod : ClientModInitializer {
         openPhoneKey = KeyMappingHelper.registerKeyMapping(
             KeyMapping(
                 "key.skykit.open_phone",
-                InputConstants.Type.KEYSYM,
+                InputConstants.Type.KEYBOARD,
                 InputConstants.UNKNOWN.value,
                 skykitKeyCategory
             )

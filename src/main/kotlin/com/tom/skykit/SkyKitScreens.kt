@@ -683,7 +683,7 @@ object SkyKitScreens {
                                     onPress = {
                                         val dir = FabricLoader.getInstance().configDir.resolve("skykit")
                                         java.nio.file.Files.createDirectories(dir)
-                                        net.minecraft.util.Util.getPlatform().openPath(dir)
+                                        com.mojang.blaze3d.Blaze3D.openPath(dir)
                                     }
                                 )
                             ),
