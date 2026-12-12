@@ -344,6 +344,49 @@ object SkyKitScreens {
                                 )
                             )
                         )
+                    ),
+                    ConfigNode.Group(
+                        id = "fd_counter",
+                        title = "Final Destination Counter",
+                        defaultExpanded = true,
+                        children = listOf(
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Compteur FD (HUD)",
+                                    description = "Affiche les kills Enderman, le bonus Defense et le prochain palier des pièces Final Destination équipées.",
+                                    getter = { cfg.fdCounterEnabled },
+                                    setter = { cfg.fdCounterEnabled = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Toggle(
+                                    title = "Uniquement dans The End",
+                                    description = "Masque le compteur FD en dehors de The End / Void Sepulture.",
+                                    getter = { cfg.fdHideOutsideEnd },
+                                    setter = { cfg.fdHideOutsideEnd = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.FloatSlider(
+                                    title = "Taille HUD FD",
+                                    description = "Facteur d'échelle du compteur Final Destination.",
+                                    min = 0.65f, max = 1.8f, step = 0.05f, defaultValue = 1.0f,
+                                    getter = { cfg.fdHudScale },
+                                    setter = { cfg.fdHudScale = it }
+                                )
+                            ),
+                            ConfigNode.Option(
+                                ConfigOption.Action(
+                                    title = "Déplacer HUD FD",
+                                    description = "Ouvre l'éditeur HUD (/sk hud) pour placer le compteur Final Destination.",
+                                    buttonLabel = { "Éditer HUD" },
+                                    onPress = {
+                                        val mc = Minecraft.getInstance()
+                                        createHudEditScreen(mc.gui.screen())?.let { mc.gui.setScreen(it) }
+                                    }
+                                )
+                            )
+                        )
                     )
                 )
             ),

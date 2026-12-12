@@ -9,6 +9,7 @@ import com.tom.skykit.ch.ChLocationType
 import com.tom.skykit.ch.CrystalHollowsManager
 import com.tom.skykit.ch.CrystalHollowsRenderer
 import com.tom.skykit.qol.CrystalHollowsChestHelper
+import com.tom.skykit.qol.FinalDestinationHud
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands
@@ -62,6 +63,8 @@ object SkyKitMod : ClientModInitializer {
         islandChests.registerEvents()
         CrystalHollowsManager.registerEvents()
         CrystalHollowsRenderer.registerEvents()
+        FinalDestinationHud.bind(collector)
+        FinalDestinationHud.registerHud()
         runCatching { storages.loadExisting() }
         runCatching { recipes.loadPinned() }
         recipes.registerHud()
@@ -147,6 +150,7 @@ object SkyKitMod : ClientModInitializer {
             recipes.tickProgress(mc)
             CrystalHollowsManager.onTick(mc, collector)
             CrystalHollowsChestHelper.onClientTick(mc)
+            FinalDestinationHud.onTick(mc)
         }
 
         ClientReceiveMessageEvents.ALLOW_GAME.register { message, overlay ->
@@ -219,6 +223,7 @@ object SkyKitMod : ClientModInitializer {
             collector.onWorldJoin()
             CrystalHollowsManager.onWorldJoin()
             CrystalHollowsChestHelper.onWorldJoin()
+            FinalDestinationHud.onWorldJoin()
             SkyBlockInfoService.refreshMayorIfNeeded()
             SkyBlockPriceService.refreshIfNeeded()
             if (SkyKitConfig.data.notifyUpdatesInChat) {
@@ -463,6 +468,12 @@ object SkyKitMod : ClientModInitializer {
                     SkyKitConfig.data.leftClickEtherwarp = !SkyKitConfig.data.leftClickEtherwarp
                     SkyKitConfig.save()
                     ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Left-click Etherwarp: ${if (SkyKitConfig.data.leftClickEtherwarp) "Enabled" else "Disabled"}"))
+                    1
+                })
+                .then(ClientCommands.literal("fd").executes { ctx ->
+                    SkyKitConfig.data.fdCounterEnabled = !SkyKitConfig.data.fdCounterEnabled
+                    SkyKitConfig.save()
+                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Compteur FD: ${if (SkyKitConfig.data.fdCounterEnabled) "§aActivé" else "§cDésactivé"}"))
                     1
                 })
                 .then(ClientCommands.literal("animsize").then(

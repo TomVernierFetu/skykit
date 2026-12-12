@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 data class SkyKitConfigData(
-    var schemaVersion: Int = 3,
+    var schemaVersion: Int = 4,
     // Modules Tracker & Storage
     var trackerEnabled: Boolean = true,
     var pollIntervalSeconds: Int = 2,
@@ -37,6 +37,11 @@ data class SkyKitConfigData(
     var leftClickEtherwarp: Boolean = true,
     var etherwarpRequireSneak: Boolean = true,
     var skipFrontPerspective: Boolean = true,
+    var fdCounterEnabled: Boolean = true,
+    var fdHideOutsideEnd: Boolean = false,
+    var fdHudScale: Float = 1.0f,
+    var fdHudX: Int = 6,
+    var fdHudY: Int = 120,
     // Module Crystal Hollows & Corleone (remplacement Skyblocker)
     var chEnabled: Boolean = true,
     var chShowMapHud: Boolean = true,
@@ -116,8 +121,9 @@ object SkyKitConfig {
         val channel: String? = loaded.updateChannel
         val isLegacyV1 = loaded.schemaVersion < 2
         val isLegacyV2 = loaded.schemaVersion < 3
+        val isLegacyV3 = loaded.schemaVersion < 4
         return SkyKitConfigData(
-            schemaVersion = 3,
+            schemaVersion = 4,
             trackerEnabled = loaded.trackerEnabled,
             pollIntervalSeconds = loaded.pollIntervalSeconds.coerceIn(1, 10),
             trackInventory = loaded.trackInventory,
@@ -144,6 +150,11 @@ object SkyKitConfig {
             leftClickEtherwarp = loaded.leftClickEtherwarp,
             etherwarpRequireSneak = loaded.etherwarpRequireSneak,
             skipFrontPerspective = loaded.skipFrontPerspective,
+            fdCounterEnabled = if (isLegacyV3) true else loaded.fdCounterEnabled,
+            fdHideOutsideEnd = if (isLegacyV3) false else loaded.fdHideOutsideEnd,
+            fdHudScale = if (isLegacyV3 || !loaded.fdHudScale.isFinite()) 1.0f else loaded.fdHudScale.coerceIn(0.65f, 1.8f),
+            fdHudX = if (isLegacyV3) 6 else loaded.fdHudX.coerceIn(-1, 4096),
+            fdHudY = if (isLegacyV3) 120 else loaded.fdHudY.coerceIn(0, 4096),
             chEnabled = if (isLegacyV2) true else loaded.chEnabled,
             chShowMapHud = if (isLegacyV2) true else loaded.chShowMapHud,
             chShowChecklist = if (isLegacyV2) true else loaded.chShowChecklist,
@@ -220,6 +231,11 @@ object SkyKitConfig {
         data.leftClickEtherwarp = true
         data.etherwarpRequireSneak = true
         data.skipFrontPerspective = true
+        data.fdCounterEnabled = true
+        data.fdHideOutsideEnd = false
+        data.fdHudScale = 1.0f
+        data.fdHudX = 6
+        data.fdHudY = 120
         save()
     }
 
