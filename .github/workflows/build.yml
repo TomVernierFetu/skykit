@@ -29,13 +29,31 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build and test mod jar
-        run: ./gradlew build --no-daemon
+        run: |
+          ./gradlew build --no-daemon
+          mkdir -p release_jars
+          cp build/libs/*.jar release_jars/
+
+      - name: Checkout 26.3 branch for tag release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v4
+        with:
+          ref: mc-26.3
+          path: build-26.3
+
+      - name: Build and test 26.3 mod jar
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: build-26.3
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+          cp build/libs/*.jar ../release_jars/
 
       - name: Upload built jar
         uses: actions/upload-artifact@v4
         with:
           name: mod-jar
-          path: build/libs/*.jar
+          path: release_jars/*.jar
 
       - name: Extract tag patch notes
         if: startsWith(github.ref, 'refs/tags/v')
@@ -45,6 +63,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/libs/*.jar
+          files: release_jars/*.jar
           body_path: release_notes.md
           prerelease: ${{ contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
