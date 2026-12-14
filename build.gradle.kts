@@ -9,11 +9,11 @@ group = property("maven_group") as String
 version = property("mod_version") as String
 
 repositories {
-    mavenLocal()
     exclusiveContent {
-        forRepository {
+        forRepositories(
+            mavenLocal(),
             maven("https://raw.githubusercontent.com/TomVernierFetu/sb-core/maven/")
-        }
+        )
         filter {
             includeGroup("com.tom")
         }

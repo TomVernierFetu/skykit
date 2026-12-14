@@ -3,6 +3,7 @@ package com.tom.skykit.ui
 import com.tom.skykit.RecipeTracker
 import com.tom.skykit.SkyKitConfig
 import com.tom.skykit.ch.CrystalHollowsRenderer
+import com.tom.skykit.qol.FinalDestinationHud
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.screens.Screen
@@ -17,35 +18,43 @@ class HudEditScreen(
     private val recipes: RecipeTracker
 ) : Screen(Component.literal("SkyKit HUD Editor")) {
 
-    private enum class DragTarget { NONE, RECIPES, CH_MAP }
+    private enum class DragTarget { NONE, RECIPES, CH_MAP, FD_HUD }
 
     private var dragTarget = DragTarget.NONE
     private var dragOffsetX = 0
     private var dragOffsetY = 0
     private var recipeBox = intArrayOf(8, 8, 160, 60)
     private var chBox = intArrayOf(6, 6, 216, 122)
+    private var fdBox = intArrayOf(6, 120, 170, 56)
 
     override fun isPauseScreen(): Boolean = false
 
     override fun init() {
         val y = height - 30
         addRenderableWidget(
-            Button.builder(Component.literal("Reset Recipe HUD")) {
+            Button.builder(Component.literal("Reset Recipes")) {
                 SkyKitConfig.data.recipeHudX = -1
                 SkyKitConfig.data.recipeHudY = 8
                 SkyKitConfig.save()
-            }.bounds(width / 2 - 178, y, 114, 20).build()
+            }.bounds(width / 2 - 208, y, 96, 20).build()
         )
         addRenderableWidget(
             Button.builder(Component.literal("Reset CH Map")) {
                 SkyKitConfig.data.chMapX = -1
                 SkyKitConfig.data.chMapY = 5
                 SkyKitConfig.save()
-            }.bounds(width / 2 - 58, y, 108, 20).build()
+            }.bounds(width / 2 - 108, y, 96, 20).build()
+        )
+        addRenderableWidget(
+            Button.builder(Component.literal("Reset FD HUD")) {
+                SkyKitConfig.data.fdHudX = 6
+                SkyKitConfig.data.fdHudY = 120
+                SkyKitConfig.save()
+            }.bounds(width / 2 - 8, y, 96, 20).build()
         )
         addRenderableWidget(
             Button.builder(CommonComponents.GUI_DONE) { onClose() }
-                .bounds(width / 2 + 56, y, 114, 20)
+                .bounds(width / 2 + 92, y, 96, 20)
                 .build()
         )
     }
@@ -62,7 +71,7 @@ class HudEditScreen(
         graphics.outline(invX, invY, invW, invH, 0x668899B8)
         graphics.centeredText(font, "§7Inventory (Preview)", width / 2, invY + invH / 2 - 4, 0x88CCCCCC.toInt())
 
-        graphics.centeredText(font, "§bGlisse-dépose les boîtes HUD Recettes et Carte CH", width / 2, height - 48, 0xFFFFFFFF.toInt())
+        graphics.centeredText(font, "§bGlisse-dépose les boîtes HUD Recettes, Carte CH et Final Destination", width / 2, height - 48, 0xFFFFFFFF.toInt())
 
         // 1. HUD Recettes
         val lines = recipes.buildHudPreviewLines(minecraft)
@@ -87,6 +96,18 @@ class HudEditScreen(
         graphics.outline(cx - 1, cy - 1, cw + 2, ch + 2, chBorder)
         graphics.text(font, "§3Carte CH ($cx, $cy)", cx, (cy + ch + 4).coerceAtMost(height - 58), 0xFFD0D8E8.toInt())
 
+        // 3. Compteur Final Destination
+        val fdLines = FinalDestinationHud.buildPreviewLines(minecraft)
+        val (fw, fh) = FinalDestinationHud.measureHudBox(minecraft, fdLines)
+        val (fx, fy) = FinalDestinationHud.resolveHudPosition(minecraft, fw, fh)
+        fdBox = intArrayOf(fx, fy, fw, fh)
+        FinalDestinationHud.drawHudBox(graphics, minecraft, fdLines, fx, fy)
+
+        val hoverFd = mouseX in fx until (fx + fw) && mouseY in fy until (fy + fh)
+        val fdBorder = if (dragTarget == DragTarget.FD_HUD) 0xFF66EE99.toInt() else if (hoverFd) 0xFF00DCF5.toInt() else 0x889D6BFF.toInt()
+        graphics.outline(fx - 1, fy - 1, fw + 2, fh + 2, fdBorder)
+        graphics.text(font, "§5FD Kills ($fx, $fy)", fx, (fy + fh + 4).coerceAtMost(height - 58), 0xFFD0D8E8.toInt())
+
         super.extractRenderState(graphics, mouseX, mouseY, partialTick)
     }
 
@@ -98,6 +119,12 @@ class HudEditScreen(
             dragTarget = DragTarget.CH_MAP
             dragOffsetX = mx - chBox[0]
             dragOffsetY = my - chBox[1]
+            return true
+        }
+        if (mx in fdBox[0] until (fdBox[0] + fdBox[2]) && my in fdBox[1] until (fdBox[1] + fdBox[3])) {
+            dragTarget = DragTarget.FD_HUD
+            dragOffsetX = mx - fdBox[0]
+            dragOffsetY = my - fdBox[1]
             return true
         }
         if (mx in recipeBox[0] until (recipeBox[0] + recipeBox[2]) && my in recipeBox[1] until (recipeBox[1] + recipeBox[3])) {
@@ -123,6 +150,13 @@ class HudEditScreen(
                 val maxY = maxOf(0, height - chBox[3])
                 SkyKitConfig.data.chMapX = (event.x().roundToInt() - dragOffsetX).coerceIn(0, maxX)
                 SkyKitConfig.data.chMapY = (event.y().roundToInt() - dragOffsetY).coerceIn(0, maxY)
+                true
+            }
+            DragTarget.FD_HUD -> {
+                val maxX = maxOf(0, width - fdBox[2])
+                val maxY = maxOf(0, height - fdBox[3])
+                SkyKitConfig.data.fdHudX = (event.x().roundToInt() - dragOffsetX).coerceIn(0, maxX)
+                SkyKitConfig.data.fdHudY = (event.y().roundToInt() - dragOffsetY).coerceIn(0, maxY)
                 true
             }
             DragTarget.NONE -> super.mouseDragged(event, dx, dy)

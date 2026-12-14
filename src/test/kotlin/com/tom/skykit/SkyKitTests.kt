@@ -8,6 +8,7 @@ import com.tom.skykit.ch.ChLocationType
 import com.tom.skykit.ch.ChZone
 import com.tom.skykit.ch.CompassSolveResult
 import com.tom.skykit.ch.WishingCompassTriangulator
+import com.tom.skykit.qol.FinalDestinationHud
 import com.tom.skykit.ui.RecipesScreen
 import java.nio.file.Files
 import kotlin.test.Test
@@ -438,13 +439,14 @@ class SkyKitTests {
         assertFalse(storages.isContainerItemHighlighted("Coal", "COAL", hlTarget))
 
         val migrated = SkyKitConfig.parse("""{"schemaVersion":1,"trackerEnabled":true}""")!!
-        assertEquals(3, migrated.schemaVersion)
+        assertEquals(4, migrated.schemaVersion)
         assertTrue(migrated.highlightStorageSlots)
         assertTrue(migrated.highlightStorageOverview)
         assertTrue(migrated.notifyCraftReady)
         assertTrue(migrated.notifyUpdatesInChat)
         assertTrue(migrated.notifyRepoRefreshInChat)
         assertTrue(migrated.chEnabled)
+        assertTrue(migrated.fdCounterEnabled)
 
         val lbinParsed = SkyBlockPriceService.parseLbinJson("""{"MITHRIL_DRILL_2":19000000.0,"TITANIUM_DRILL_4":450000000.0}""")!!
         assertEquals(19_000_000.0, lbinParsed["MITHRIL_DRILL_2"])
@@ -630,7 +632,7 @@ class SkyKitTests {
         val cfgPath = cfgDir.resolve("config.json")
         Files.writeString(cfgPath, """{"schemaVersion":2,"trackerEnabled":true,"animSize":0.6}""")
         val v3 = SkyKitConfig.loadFromPath(cfgPath)
-        assertEquals(3, v3.schemaVersion)
+        assertEquals(4, v3.schemaVersion)
         assertTrue(v3.chEnabled)
         assertTrue(v3.chShowMapHud)
         assertTrue(v3.chCorleoneFinder)
@@ -638,5 +640,50 @@ class SkyKitTests {
         assertEquals(-1, v3.chMapX)
         assertEquals(5, v3.chMapY)
         assertEquals(0.6f, v3.animSize)
+        assertTrue(v3.fdCounterEnabled)
+        assertFalse(v3.fdHideOutsideEnd)
+        assertEquals(1.0f, v3.fdHudScale)
+        assertEquals(6, v3.fdHudX)
+        assertEquals(120, v3.fdHudY)
+    }
+
+    @Test
+    fun `FinalDestinationHud parses lore, NBT fallback, Bulwark tiers and maxed cap accurately`() {
+        val midLore = listOf(
+            "Piece Bonus: Enderman Bulwark",
+            "Kill Endermen to accumulate defense",
+            "Piece Bonus: +240❈",
+            "Next Upgrade: +270❈ (4,120/5,000)"
+        )
+        val mid = FinalDestinationHud.parsePieceStats("Chest", midLore, nbtKills = 4_115)
+        assertEquals(4_120, mid.kills)
+        assertEquals(5_000, mid.nextTierKills)
+        assertEquals(240, mid.currentDefense)
+        assertEquals(270, mid.nextDefense)
+        assertFalse(mid.isMaxed)
+
+        val nbtOnly = FinalDestinationHud.parsePieceStats("Helmet", emptyList(), nbtKills = 12_450)
+        assertEquals(12_450, nbtOnly.kills)
+        assertEquals(25_000, nbtOnly.nextTierKills)
+        assertEquals(310, nbtOnly.currentDefense)
+        assertEquals(335, nbtOnly.nextDefense)
+        assertFalse(nbtOnly.isMaxed)
+
+        val maxed = FinalDestinationHud.parsePieceStats(
+            "Boots",
+            listOf("Piece Bonus: +400❈"),
+            nbtKills = 204_800
+        )
+        assertEquals(204_800, maxed.kills)
+        assertNull(maxed.nextTierKills)
+        assertEquals(400, maxed.currentDefense)
+        assertTrue(maxed.isMaxed)
+
+        val lines = FinalDestinationHud.formatHudLines(listOf(mid, maxed))
+        assertTrue(lines[0].contains("2/4"))
+        assertTrue(lines[0].contains("+640❈"))
+        assertTrue(lines[1].contains("4,120"))
+        assertTrue(lines[1].contains("-880"))
+        assertTrue(lines[2].contains("MAX"))
     }
 }
