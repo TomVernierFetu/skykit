@@ -22,6 +22,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback
+import net.fabricmc.fabric.api.event.player.UseBlockCallback
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
@@ -91,6 +92,17 @@ object SkyKitMod : ClientModInitializer {
             val mc = Minecraft.getInstance()
             if (mc.player !== player) return@register InteractionResult.PASS
             if (CrystalHollowsChestHelper.onAttackBlock(mc, pos, direction)) {
+                InteractionResult.FAIL
+            } else {
+                InteractionResult.PASS
+            }
+        }
+
+        UseBlockCallback.EVENT.register { player, level, hand, hitResult ->
+            if (!level.isClientSide) return@register InteractionResult.PASS
+            val mc = Minecraft.getInstance()
+            if (mc.player !== player) return@register InteractionResult.PASS
+            if (CrystalHollowsChestHelper.onUseBlock(mc, hand, hitResult)) {
                 InteractionResult.FAIL
             } else {
                 InteractionResult.PASS
@@ -456,12 +468,6 @@ object SkyKitMod : ClientModInitializer {
                     SkyKitConfig.data.leftClickPowderChests = !SkyKitConfig.data.leftClickPowderChests
                     SkyKitConfig.save()
                     ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Left-click chests: ${if (SkyKitConfig.data.leftClickPowderChests) "Enabled" else "Disabled"}"))
-                    1
-                })
-                .then(ClientCommands.literal("autochest").executes { ctx ->
-                    SkyKitConfig.data.autoOpenPowderChests = !SkyKitConfig.data.autoOpenPowderChests
-                    SkyKitConfig.save()
-                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Auto-open look chests: ${if (SkyKitConfig.data.autoOpenPowderChests) "Enabled" else "Disabled"}"))
                     1
                 })
                 .then(ClientCommands.literal("drillswap").executes { ctx ->

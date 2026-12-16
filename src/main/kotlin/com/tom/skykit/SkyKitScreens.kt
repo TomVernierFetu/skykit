@@ -314,16 +314,8 @@ object SkyKitScreens {
                             ),
                             ConfigNode.Option(
                                 ConfigOption.Toggle(
-                                    title = "Auto-Open Look Chests",
-                                    description = "Automatically open powder chests as soon as your crosshair aims at them.",
-                                    getter = { cfg.autoOpenPowderChests },
-                                    setter = { cfg.autoOpenPowderChests = it }
-                                )
-                            ),
-                            ConfigNode.Option(
-                                ConfigOption.Toggle(
                                     title = "Auto-Swap Drill on Chests",
-                                    description = "Swap to your best hotbar drill (Jasper Drill prioritized) to open chests, then swap back.",
+                                    description = "Block chest opening until swapped to your best drill (Jasper Drill prioritized), open, then swap back.",
                                     getter = { cfg.autoSwapDrillForChests },
                                     setter = { cfg.autoSwapDrillForChests = it }
                                 )
