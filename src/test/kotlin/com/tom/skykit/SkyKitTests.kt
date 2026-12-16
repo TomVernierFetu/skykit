@@ -702,5 +702,10 @@ class SkyKitTests {
         assertEquals(0, jungle)
         assertEquals(0, engine)
         assertEquals(0, tank)
+
+        assertTrue(CrystalHollowsChestHelper.shouldDeferOpenForDrillSwap(true, 0, 2))
+        assertFalse(CrystalHollowsChestHelper.shouldDeferOpenForDrillSwap(true, 2, 2))
+        assertFalse(CrystalHollowsChestHelper.shouldDeferOpenForDrillSwap(true, 0, -1))
+        assertFalse(CrystalHollowsChestHelper.shouldDeferOpenForDrillSwap(false, 0, 2))
     }
 }

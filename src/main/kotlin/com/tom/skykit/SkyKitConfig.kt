@@ -33,7 +33,6 @@ data class SkyKitConfigData(
     // Module QoL
     var qolEnabled: Boolean = true,
     var leftClickPowderChests: Boolean = true,
-    var autoOpenPowderChests: Boolean = false,
     var autoSwapDrillForChests: Boolean = false,
     var onlyCrystalHollows: Boolean = true,
     var leftClickEtherwarp: Boolean = true,
@@ -148,7 +147,6 @@ object SkyKitConfig {
             recipeHudY = loaded.recipeHudY.coerceIn(0, 4096),
             qolEnabled = loaded.qolEnabled,
             leftClickPowderChests = loaded.leftClickPowderChests,
-            autoOpenPowderChests = loaded.autoOpenPowderChests,
             autoSwapDrillForChests = loaded.autoSwapDrillForChests,
             onlyCrystalHollows = loaded.onlyCrystalHollows,
             leftClickEtherwarp = loaded.leftClickEtherwarp,
@@ -231,7 +229,6 @@ object SkyKitConfig {
     fun resetQolDefaults() {
         data.qolEnabled = true
         data.leftClickPowderChests = true
-        data.autoOpenPowderChests = false
         data.autoSwapDrillForChests = false
         data.onlyCrystalHollows = true
         data.leftClickEtherwarp = true
