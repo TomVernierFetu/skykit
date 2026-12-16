@@ -1,10 +1,13 @@
 package com.tom.skykit.qol
 
 import com.tom.skykit.SkyKitConfig
+import com.tom.skykit.TextUtils
 import net.minecraft.client.Minecraft
+import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.BlockHitResult
@@ -15,6 +18,8 @@ import net.minecraft.world.scores.DisplaySlot
 object CrystalHollowsChestHelper {
     private const val COOLDOWN_MS = 1500L
     private const val AREA_CACHE_MS = 1000L
+    private const val SWAP_OPEN_DELAY_MS = 50L
+    private const val SWAP_RESTORE_DELAY_MS = 220L
 
     private val colorCodeRegex = Regex("§.")
     private val recentlyClicked = HashMap<BlockPos, Long>()
@@ -22,17 +27,28 @@ object CrystalHollowsChestHelper {
     private var lastAreaCheckMs = 0L
     private var cachedInTargetArea = false
 
+    private var returnSlot = -1
+    private var swapDrillSlot = -1
+    private var restoreAtMs = 0L
+    private var pendingPos: BlockPos? = null
+    private var pendingHit: BlockHitResult? = null
+    private var openAtMs = 0L
+
     fun onWorldJoin() {
         recentlyClicked.clear()
         lastAreaCheckMs = 0L
         cachedInTargetArea = false
+        clearSwapState()
     }
 
-    // Appele chaque tick client pour ouvrir les coffres meme quand le clic gauche reste maintenu en minant
+    // Appele chaque tick client pour gerer l'ouverture auto, le swap drill et le retour au slot d'origine
     fun onClientTick(mc: Minecraft) {
         val level = mc.level ?: return
         val cfg = SkyKitConfig.data
-        if (!cfg.qolEnabled || !cfg.leftClickPowderChests) return
+        if (!cfg.qolEnabled || (!cfg.leftClickPowderChests && !cfg.autoOpenPowderChests)) {
+            clearSwapState()
+            return
+        }
 
         val now = System.currentTimeMillis()
         if (recentlyClicked.isNotEmpty()) {
@@ -45,7 +61,16 @@ object CrystalHollowsChestHelper {
             }
         }
 
-        if (mc.gui.screen() != null || !mc.options.keyAttack.isDown) return
+        if (mc.gui.screen() != null) {
+            restoreOriginalSlotIfPending(mc.player)
+            clearSwapState()
+            return
+        }
+
+        processPendingSwapActions(mc, now)
+
+        val shouldCheckLook = cfg.autoOpenPowderChests || (cfg.leftClickPowderChests && mc.options.keyAttack.isDown)
+        if (!shouldCheckLook) return
         val hit = mc.hitResult as? BlockHitResult ?: return
         if (hit.type != HitResult.Type.BLOCK) return
 
@@ -55,12 +80,49 @@ object CrystalHollowsChestHelper {
     // Intercepte aussi AttackBlockCallback des le premier clic gauche sur le coffre
     fun onAttackBlock(mc: Minecraft, pos: BlockPos, direction: Direction): Boolean {
         val cfg = SkyKitConfig.data
-        if (!cfg.qolEnabled || !cfg.leftClickPowderChests) return false
+        if (!cfg.qolEnabled || (!cfg.leftClickPowderChests && !cfg.autoOpenPowderChests)) return false
 
         val hit = (mc.hitResult as? BlockHitResult)?.takeIf {
             it.type == HitResult.Type.BLOCK && it.blockPos == pos
         }
         return tryConvertLeftClickToInteract(mc, pos, direction, hit)
+    }
+
+    private fun processPendingSwapActions(mc: Minecraft, now: Long) {
+        val player = mc.player ?: return clearSwapState()
+        val level = mc.level ?: return clearSwapState()
+        val gameMode = mc.gameMode ?: return clearSwapState()
+
+        val pos = pendingPos
+        val hit = pendingHit
+        if (pos != null && hit != null && openAtMs > 0L && now >= openAtMs) {
+            if (isChestBlock(level.getBlockState(pos)) && isActiveInArea(mc)) {
+                gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit)
+            }
+            pendingPos = null
+            pendingHit = null
+            openAtMs = 0L
+        }
+
+        if (restoreAtMs > 0L && now >= restoreAtMs) {
+            restoreOriginalSlotIfPending(player)
+            clearSwapState()
+        }
+    }
+
+    private fun restoreOriginalSlotIfPending(player: LocalPlayer?) {
+        if (player != null && returnSlot in 0..8 && player.inventory.selectedSlot == swapDrillSlot) {
+            player.inventory.selectedSlot = returnSlot
+        }
+    }
+
+    private fun clearSwapState() {
+        returnSlot = -1
+        swapDrillSlot = -1
+        restoreAtMs = 0L
+        pendingPos = null
+        pendingHit = null
+        openAtMs = 0L
     }
 
     private fun tryConvertLeftClickToInteract(
@@ -75,6 +137,7 @@ object CrystalHollowsChestHelper {
 
         if (!isChestBlock(level.getBlockState(pos))) return false
         if (!isActiveInArea(mc)) return false
+        if (pendingPos != null) return true
 
         val now = System.currentTimeMillis()
         val lastClick = recentlyClicked[pos]
@@ -84,8 +147,59 @@ object CrystalHollowsChestHelper {
 
         val hit = existingHit ?: BlockHitResult(Vec3.atCenterOf(pos), direction, pos, false)
         recentlyClicked[pos.immutable()] = now
+
+        if (SkyKitConfig.data.autoSwapDrillForChests) {
+            val drillSlot = findBestDrillHotbarSlot(player)
+            if (drillSlot in 0..8 && player.inventory.selectedSlot != drillSlot) {
+                returnSlot = player.inventory.selectedSlot
+                swapDrillSlot = drillSlot
+                player.inventory.selectedSlot = drillSlot
+                pendingPos = pos.immutable()
+                pendingHit = hit
+                openAtMs = now + SWAP_OPEN_DELAY_MS
+                restoreAtMs = now + SWAP_RESTORE_DELAY_MS
+                return true
+            }
+        }
+
         gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit)
         return true
+    }
+
+    private fun findBestDrillHotbarSlot(player: LocalPlayer): Int {
+        var bestSlot = -1
+        var bestScore = 0
+        for (slot in 0..8) {
+            val stack = player.inventory.getItem(slot)
+            val score = drillScore(stack)
+            if (score > bestScore) {
+                bestScore = score
+                bestSlot = slot
+            }
+        }
+        return bestSlot
+    }
+
+    internal fun drillScore(stack: ItemStack): Int {
+        if (stack.isEmpty) return 0
+        val id = TextUtils.skyblockId(stack)
+        val cleanName = TextUtils.clean(stack.hoverName.string)
+        return drillPriority(id, cleanName)
+    }
+
+    /** Retourne une priorite positive pour les drills utilisables (Jasper Drill X en premier). */
+    internal fun drillPriority(skyblockId: String, cleanName: String): Int {
+        val id = skyblockId.uppercase()
+        return when {
+            id == "GEMSTONE_DRILL_4" -> 100
+            id.startsWith("GEMSTONE_DRILL_") -> 90
+            id == "DIVAN_DRILL" -> 80
+            id.startsWith("TITANIUM_DRILL_") -> 70
+            id.startsWith("MITHRIL_DRILL_") -> 60
+            id.contains("DRILL") && !id.contains("ENGINE") && !id.contains("FUEL") && !id.contains("TANK") && !id.contains("MODULE") -> 40
+            cleanName.contains("Drill", ignoreCase = true) && !cleanName.contains("Fuel", ignoreCase = true) && !cleanName.contains("Motor", ignoreCase = true) -> 20
+            else -> 0
+        }
     }
 
     private fun isChestBlock(state: BlockState): Boolean =

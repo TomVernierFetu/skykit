@@ -458,6 +458,18 @@ object SkyKitMod : ClientModInitializer {
                     ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Left-click chests: ${if (SkyKitConfig.data.leftClickPowderChests) "Enabled" else "Disabled"}"))
                     1
                 })
+                .then(ClientCommands.literal("autochest").executes { ctx ->
+                    SkyKitConfig.data.autoOpenPowderChests = !SkyKitConfig.data.autoOpenPowderChests
+                    SkyKitConfig.save()
+                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Auto-open look chests: ${if (SkyKitConfig.data.autoOpenPowderChests) "Enabled" else "Disabled"}"))
+                    1
+                })
+                .then(ClientCommands.literal("drillswap").executes { ctx ->
+                    SkyKitConfig.data.autoSwapDrillForChests = !SkyKitConfig.data.autoSwapDrillForChests
+                    SkyKitConfig.save()
+                    ctx.source.sendFeedback(Component.literal("§b[SkyKit]§f Auto-swap drill on chests: ${if (SkyKitConfig.data.autoSwapDrillForChests) "Enabled" else "Disabled"}"))
+                    1
+                })
                 .then(ClientCommands.literal("chonly").executes { ctx ->
                     SkyKitConfig.data.onlyCrystalHollows = !SkyKitConfig.data.onlyCrystalHollows
                     SkyKitConfig.save()

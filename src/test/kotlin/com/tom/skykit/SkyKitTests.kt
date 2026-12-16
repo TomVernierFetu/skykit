@@ -8,6 +8,7 @@ import com.tom.skykit.ch.ChLocationType
 import com.tom.skykit.ch.ChZone
 import com.tom.skykit.ch.CompassSolveResult
 import com.tom.skykit.ch.WishingCompassTriangulator
+import com.tom.skykit.qol.CrystalHollowsChestHelper
 import com.tom.skykit.qol.FinalDestinationHud
 import com.tom.skykit.ui.RecipesScreen
 import java.nio.file.Files
@@ -685,5 +686,21 @@ class SkyKitTests {
         assertTrue(lines[1].contains("4,120"))
         assertTrue(lines[1].contains("-880"))
         assertTrue(lines[2].contains("MAX"))
+    }
+
+    @Test
+    fun `CrystalHollowsChestHelper drillPriority prioritizes Jasper Drill X and ignores drill parts`() {
+        val jasper = CrystalHollowsChestHelper.drillPriority("GEMSTONE_DRILL_4", "Jasper Drill X")
+        val topaz = CrystalHollowsChestHelper.drillPriority("GEMSTONE_DRILL_3", "Topaz Drill KGR-12")
+        val x655 = CrystalHollowsChestHelper.drillPriority("TITANIUM_DRILL_4", "Titanium Drill DR-X655")
+        val mithril = CrystalHollowsChestHelper.drillPriority("MITHRIL_DRILL_2", "Mithril Drill SX-R326")
+        val jungle = CrystalHollowsChestHelper.drillPriority("JUNGLE_PICKAXE", "Fleet Jungle Pickaxe")
+        val engine = CrystalHollowsChestHelper.drillPriority("DRILL_ENGINE", "Drill Motor")
+        val tank = CrystalHollowsChestHelper.drillPriority("PERFECTLY_CUT_FUEL_TANK", "Perfectly-Cut Fuel Tank")
+
+        assertTrue(jasper > topaz && topaz > x655 && x655 > mithril && mithril > 0)
+        assertEquals(0, jungle)
+        assertEquals(0, engine)
+        assertEquals(0, tank)
     }
 }
